@@ -21,8 +21,6 @@ jobs:
     env:
       REG: swr.cn-north-9.myhuaweicloud.com/link-seek
       DEST: swr.cn-north-9.myhuaweicloud.com/link-seek/chat-relay-manifests
-      SWR_LOGIN_USER: ${{ secrets.SWR_LOGIN_USER }}
-      SWR_LOGIN_PASS: ${{ secrets.SWR_LOGIN_PASS }}
       AK: ${{ secrets.PROD_HCLOUD_AK }}
       SK: ${{ secrets.PROD_HCLOUD_SK }}
     steps:
@@ -34,7 +32,8 @@ jobs:
       - name: login + push OCI artifact
         run: |
           set -euo pipefail
-          echo "$SWR_LOGIN_PASS" | docker login "$REG" -u "$SWR_LOGIN_USER" --password-stdin
+          # SWR accepts AK/SK as a long-term login: "-u <region>@<AK>", password = SK.
+          echo "$SK" | docker login "$REG" -u "cn-north-9@${AK}" --password-stdin
           REV="main@sha1:$(git rev-parse HEAD)"
           flux push artifact "oci://$DEST:latest" \
             --path=. \
