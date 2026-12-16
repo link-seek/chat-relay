@@ -3,7 +3,6 @@ kind: Kustomization
 resources:
   - deployment.yaml
   - pvc.yaml
-  - secret.enc.yaml
 images:
   - name: swr.cn-north-9.myhuaweicloud.com/link-seek/chat-relay
     # Pinned by digest: a tag is not a version. The publish workflow prints the digest
