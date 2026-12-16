@@ -1,0 +1,154 @@
+package chat
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// Message is a decoded inbound chat message, reduced to what routing needs.
+type Message struct {
+	EventID    string
+	ChatID     string
+	ChatType   string // p2p | group
+	MessageID  string
+	ThreadID   string // thread root: the message that started the thread
+	SenderID   string
+	SenderType string // "user" or "app"
+	Text       string
+	Mentions   []Mention
+}
+
+// Mention is a user or bot referenced in the message.
+type Mention struct {
+	Key    string
+	Name   string
+	UserID string
+}
+
+// IsDirect reports a one-to-one conversation.
+func (m Message) IsDirect() bool { return m.ChatType == "p2p" }
+
+// MentionsSomeone reports whether the message references at least one user or bot.
+func (m Message) MentionsSomeone() bool { return len(m.Mentions) > 0 }
+
+// ConversationKey is the routing key: one agent per thread, or per direct chat.
+func (m Message) ConversationKey() string {
+	if m.IsDirect() {
+		return "dm:" + m.ChatID
+	}
+	root := m.ThreadID
+	if root == "" {
+		root = m.MessageID
+	}
+	return "chat:" + m.ChatID + ":thread:" + root
+}
+
+// ChatIDFromKey recovers the chat id from a conversation key.
+func ChatIDFromKey(key string) (string, bool) {
+	if strings.HasPrefix(key, "dm:") {
+		return strings.TrimPrefix(key, "dm:"), true
+	}
+	if strings.HasPrefix(key, "chat:") {
+		rest := strings.TrimPrefix(key, "chat:")
+		if idx := strings.Index(rest, ":thread:"); idx > 0 {
+			return rest[:idx], true
+		}
+	}
+	return "", false
+}
+
+// rawEvent mirrors the fields of the platform's message event the relay needs.
+// Decoding our own structs keeps the adapter testable from recorded payloads and
+// independent of the SDK's generated type names.
+type rawEvent struct {
+	Schema string `json:"schema"`
+	Header struct {
+		EventID   string `json:"event_id"`
+		EventType string `json:"event_type"`
+	} `json:"header"`
+	Event struct {
+		Sender struct {
+			SenderID struct {
+				OpenID string `json:"open_id"`
+			} `json:"sender_id"`
+			SenderType string `json:"sender_type"`
+			TenantKey  string `json:"tenant_key"`
+		} `json:"sender"`
+		Message struct {
+			MessageID   string `json:"message_id"`
+			ChatID      string `json:"chat_id"`
+			ChatType    string `json:"chat_type"`
+			MessageType string `json:"message_type"`
+			Content     string `json:"content"`
+			RootID      string `json:"root_id"`
+			ThreadID    string `json:"thread_id"`
+			ParentID    string `json:"parent_id"`
+			Mentions    []struct {
+				Key  string `json:"key"`
+				Name string `json:"name"`
+				ID   struct {
+					OpenID string `json:"open_id"`
+				} `json:"id"`
+			} `json:"mentions"`
+		} `json:"message"`
+	} `json:"event"`
+}
+
+// ParseMessageEvent decodes a raw message event payload.
+func ParseMessageEvent(payload []byte) (Message, error) {
+	var raw rawEvent
+	if err := json.Unmarshal(payload, &raw); err != nil {
+		return Message{}, fmt.Errorf("decode message event: %w", err)
+	}
+	msg := raw.Event.Message
+	if msg.MessageID == "" || msg.ChatID == "" {
+		return Message{}, fmt.Errorf("decode message event: missing message_id or chat_id")
+	}
+	if msg.MessageType != "text" {
+		return Message{}, fmt.Errorf("unsupported message type %q", msg.MessageType)
+	}
+
+	var content struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(msg.Content), &content); err != nil {
+		return Message{}, fmt.Errorf("decode message content: %w", err)
+	}
+
+	mentions := make([]Mention, 0, len(msg.Mentions))
+	for _, mention := range msg.Mentions {
+		mentions = append(mentions, Mention{Key: mention.Key, Name: mention.Name, UserID: mention.ID.OpenID})
+	}
+
+	thread := msg.ThreadID
+	if thread == "" {
+		thread = msg.RootID
+	}
+	if thread == "" && msg.ParentID != "" {
+		thread = msg.ParentID
+	}
+
+	return Message{
+		EventID:    raw.Header.EventID,
+		ChatID:     msg.ChatID,
+		ChatType:   msg.ChatType,
+		MessageID:  msg.MessageID,
+		ThreadID:   thread,
+		SenderID:   raw.Event.Sender.SenderID.OpenID,
+		SenderType: raw.Event.Sender.SenderType,
+		Text:       stripMentionKeys(content.Text, mentions),
+		Mentions:   mentions,
+	}, nil
+}
+
+// stripMentionKeys removes the "@_user_N" placeholders from the visible text.
+func stripMentionKeys(text string, mentions []Mention) string {
+	for _, mention := range mentions {
+		if mention.Key == "" {
+			continue
+		}
+		text = strings.ReplaceAll(text, mention.Key, "")
+	}
+	return strings.TrimSpace(text)
+}
