@@ -80,7 +80,7 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | -- | ----- | --- | -------- | ----- |
 | L6.1 | CI builds a static binary (`CGO_ENABLED=0`) | CI job `test` | `static binary confirmed` | **done** |
 | L6.1b | Shipped image is distroless, shell-less and non-root, and its binary fails closed on missing configuration | CI job `image` | `no shell in image`, `image user: nonroot:nonroot`, expected config error | **done** |
-| L6.2 | Image and manifest are shipped in one commit, digest pinned | manifests exist; digest filled by the `publish` workflow on main | digest + manifest | **partial** |
+| L6.2 | Image and manifest are shipped in one commit, digest pinned | image digest `sha256:a4a2efd8…` pinned in `deploy/kustomization.yaml`; manifests published as an Flux OCI artifact | digest + artifact digest | **done** |
 | L6.3 | Deployment reaches Ready and stays up 24h without intervention | M | uptime + restart count | pending |
 | L6.4 | Rollback by digest succeeds and the probe turns green | M | digest swap + probe | pending |
 
