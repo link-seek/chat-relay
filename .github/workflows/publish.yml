@@ -21,6 +21,8 @@ jobs:
     env:
       REG: swr.cn-north-9.myhuaweicloud.com/link-seek
       IMAGE: swr.cn-north-9.myhuaweicloud.com/link-seek/chat-relay
+      SWR_LOGIN_USER: ${{ secrets.SWR_LOGIN_USER }}
+      SWR_LOGIN_PASS: ${{ secrets.SWR_LOGIN_PASS }}
       AK: ${{ secrets.PROD_HCLOUD_AK }}
       SK: ${{ secrets.PROD_HCLOUD_SK }}
     steps:
@@ -32,8 +34,12 @@ jobs:
       - name: push to SWR
         run: |
           set -euo pipefail
-          # SWR accepts AK/SK as a long-term login: "-u <region>@<AK>", password = SK.
-          echo "$SK" | docker login "$REG" -u "cn-north-9@${AK}" --password-stdin
+          # Preferred: the org's SWR account (repo-scoped secret). Fallback: AK/SK.
+          if [ -n "${SWR_LOGIN_USER}" ] && [ -n "${SWR_LOGIN_PASS}" ]; then
+            echo "$SWR_LOGIN_PASS" | docker login "$REG" -u "$SWR_LOGIN_USER" --password-stdin
+          else
+            echo "$SK" | docker login "$REG" -u "cn-north-9@${AK}" --password-stdin
+          fi
           tag="$IMAGE:sha-${GITHUB_SHA::12}"
           docker tag chat-relay:ci "$tag"
           docker push "$tag"
