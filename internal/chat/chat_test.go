@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -157,5 +158,36 @@ func TestSendTextSurfacesBusinessError(t *testing.T) {
 	}
 	if _, err := api.SendText(context.Background(), "oc-1", "hi", ""); err == nil {
 		t.Fatal("expected business error")
+	}
+}
+
+func TestSendTextParsesRetryAfter(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/open-apis/auth/v3/tenant_access_token/internal" {
+			_, _ = w.Write([]byte(`{"code":0,"tenant_access_token":"t","expire":7200}`))
+			return
+		}
+		calls++
+		w.Header().Set("Retry-After", "7")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"code":99991400,"msg":"too many requests"}`))
+	}))
+	defer srv.Close()
+
+	api, err := NewAPI(APIOptions{Domain: srv.URL, AppID: "id", AppSecret: "s"})
+	if err != nil {
+		t.Fatalf("new api: %v", err)
+	}
+	_, err = api.SendText(context.Background(), "oc-1", "hi", "")
+	var chatErr *Error
+	if !errors.As(err, &chatErr) {
+		t.Fatalf("expected chat error, got %v", err)
+	}
+	if chatErr.RetryAfter != 7*time.Second {
+		t.Fatalf("retry after = %v", chatErr.RetryAfter)
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d", calls)
 	}
 }

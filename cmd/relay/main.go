@@ -21,6 +21,7 @@ import (
 	"github.com/link-seek/chat-relay/internal/bridge"
 	"github.com/link-seek/chat-relay/internal/chat"
 	"github.com/link-seek/chat-relay/internal/config"
+	"github.com/link-seek/chat-relay/internal/redact"
 	"github.com/link-seek/chat-relay/internal/store"
 	"github.com/link-seek/chat-relay/internal/upstream"
 )
@@ -37,7 +38,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	logger := newLogger(cfg.LogLevel)
+	logger := newLogger(cfg.LogLevel, cfg.ChatAppSecret, cfg.UpstreamAPIToken)
 	slog.SetDefault(logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -138,6 +139,7 @@ func run() error {
 	for _, agentID := range bindings {
 		workers.startStream(agentID)
 	}
+	workers.reconcileOnce()
 	logger.Info("relay ready",
 		"db", cfg.DBPath,
 		"agents", len(bindings),
@@ -199,13 +201,14 @@ func run() error {
 
 // workerPool owns one stream worker per agent plus the reconciliation sweep.
 type workerPool struct {
-	ctx        context.Context
-	relay      *bridge.Bridge
-	interval   time.Duration
-	log        *slog.Logger
-	mu         sync.Mutex
-	running    map[string]struct{}
-	wg         sync.WaitGroup
+	ctx       context.Context
+	relay     *bridge.Bridge
+	interval  time.Duration
+	log       *slog.Logger
+	reconcile func(context.Context, string) error
+	mu        sync.Mutex
+	running   map[string]struct{}
+	wg        sync.WaitGroup
 }
 
 func newWorkerPool(ctx context.Context, interval time.Duration, log *slog.Logger) *workerPool {
@@ -215,8 +218,28 @@ func newWorkerPool(ctx context.Context, interval time.Duration, log *slog.Logger
 // attach is called once the bridge exists (the pool needs it to run a worker).
 func (p *workerPool) attach(relay *bridge.Bridge) *workerPool {
 	p.relay = relay
+	p.reconcile = relay.ReconcileInteractions
 	go p.reconcileLoop()
 	return p
+}
+
+// reconcileOnce sweeps every running agent right now. Called at startup so cards for
+// interactions that opened while the process was down appear immediately.
+func (p *workerPool) reconcileOnce() {
+	p.mu.Lock()
+	agents := make([]string, 0, len(p.running))
+	for id := range p.running {
+		agents = append(agents, id)
+	}
+	p.mu.Unlock()
+	if p.reconcile == nil {
+		return
+	}
+	for _, agentID := range agents {
+		if err := p.reconcile(p.ctx, agentID); err != nil && p.ctx.Err() == nil {
+			p.log.Warn("startup reconcile failed", "agent_id", agentID, "error", err)
+		}
+	}
 }
 
 // startStream launches a worker for an agent unless one already runs.
@@ -293,7 +316,7 @@ func probeHandler(st *store.Store) http.Handler {
 	return mux
 }
 
-func newLogger(level string) *slog.Logger {
+func newLogger(level string, secrets ...string) *slog.Logger {
 	var lvl slog.Level
 	switch strings.ToLower(strings.TrimSpace(level)) {
 	case "debug":
@@ -305,5 +328,7 @@ func newLogger(level string) *slog.Logger {
 	default:
 		lvl = slog.LevelInfo
 	}
-	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lvl}))
+	base := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lvl})
+	// Credentials must never reach the log, wherever they appear.
+	return slog.New(redact.Wrap(base, redact.New(secrets...)))
 }

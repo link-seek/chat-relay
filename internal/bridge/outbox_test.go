@@ -22,6 +22,7 @@ type flakySender struct {
 	mu       sync.Mutex
 	failures int
 	calls    int
+	err      error
 }
 
 func (f *flakySender) SendText(ctx context.Context, chatID, text, uuid string) (string, error) {
@@ -33,6 +34,9 @@ func (f *flakySender) SendText(ctx context.Context, chatID, text, uuid string) (
 	}
 	f.mu.Unlock()
 	if fail {
+		if f.err != nil {
+			return "", f.err
+		}
 		return "", errors.New("chat unavailable")
 	}
 	return f.inner.SendText(ctx, chatID, text, uuid)
@@ -112,6 +116,44 @@ func TestFlushOutboxRetriesThenGivesUp(t *testing.T) {
 	due, err := st.DueOutbox(ctx, clock.Add(24*time.Hour), 10)
 	if err != nil || len(due) != 0 {
 		t.Fatalf("failed row still due: %#v err=%v", due, err)
+	}
+}
+
+func TestFlushOutboxHonorsRetryAfter(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "relay.db"))
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	sender := &flakySender{
+		inner:    &fakeSender{},
+		failures: 1,
+		err:      &chat.Error{Status: 429, Code: 99991400, Msg: "rate limited", RetryAfter: 90 * time.Second},
+	}
+	b, err := New(Options{Store: st, Agents: &fakeAgents{}, Sender: sender, ProfileID: "p", TenantID: "t", Logger: testLogger()})
+	if err != nil {
+		t.Fatalf("bridge: %v", err)
+	}
+	clock := time.Now()
+	b.now = func() time.Time { return clock }
+
+	if err := st.Bind(ctx, "dm:oc-1", "agt_1", "p"); err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+	if err := b.Reply(ctx, "agt_1", "text", "uuid"); err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+	if _, err := b.FlushOutbox(ctx); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+
+	if due, _ := st.DueOutbox(ctx, clock.Add(30*time.Second), 10); len(due) != 0 {
+		t.Fatalf("retried before Retry-After: %#v", due)
+	}
+	if due, _ := st.DueOutbox(ctx, clock.Add(91*time.Second), 10); len(due) != 1 {
+		t.Fatalf("retry not due after Retry-After: %#v", due)
 	}
 }
 

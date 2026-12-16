@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -57,9 +59,10 @@ func NewAPI(opts APIOptions) (*API, error) {
 
 // Error is a non-zero business code from the platform.
 type Error struct {
-	Status int
-	Code   int
-	Msg    string
+	Status     int
+	Code       int
+	Msg        string
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string {
@@ -163,7 +166,29 @@ func (a *API) sendMessage(ctx context.Context, chatID, msgType, content, uuid st
 		return "", fmt.Errorf("chat api: decode send: %w", err)
 	}
 	if payload.Code != 0 {
-		return "", &Error{Status: resp.StatusCode, Code: payload.Code, Msg: payload.Msg}
+		return "", &Error{
+			Status:     resp.StatusCode,
+			Code:       payload.Code,
+			Msg:        payload.Msg,
+			RetryAfter: retryAfter(resp),
+		}
 	}
 	return payload.Data.MessageID, nil
+}
+
+// retryAfter reads the platform's backoff hint (seconds or HTTP date).
+func retryAfter(resp *http.Response) time.Duration {
+	raw := strings.TrimSpace(resp.Header.Get("Retry-After"))
+	if raw == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(raw); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	if when, err := http.ParseTime(raw); err == nil {
+		if wait := time.Until(when); wait > 0 {
+			return wait
+		}
+	}
+	return 0
 }
