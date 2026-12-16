@@ -148,6 +148,41 @@ func (s *Store) Unbind(ctx context.Context, key string) error {
 	return nil
 }
 
+// ConversationFor returns the conversation key served by an agent.
+func (s *Store) ConversationFor(ctx context.Context, agentID string) (string, bool, error) {
+	var key string
+	err := s.db.QueryRowContext(ctx, `SELECT key FROM conversations WHERE agent_id = ? ORDER BY created_at DESC LIMIT 1`, agentID).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("lookup agent conversation: %w", err)
+	}
+	return key, true, nil
+}
+
+// Bindings lists every conversation binding; stream workers and reconciliation start here.
+func (s *Store) Bindings(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, agent_id FROM conversations`)
+	if err != nil {
+		return nil, fmt.Errorf("list bindings: %w", err)
+	}
+	defer rows.Close()
+
+	out := make(map[string]string)
+	for rows.Next() {
+		var key, agentID string
+		if err := rows.Scan(&key, &agentID); err != nil {
+			return nil, fmt.Errorf("scan binding: %w", err)
+		}
+		out[key] = agentID
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate bindings: %w", err)
+	}
+	return out, nil
+}
+
 // MarkEvent records a chat event and reports whether it is the first time we see it.
 func (s *Store) MarkEvent(ctx context.Context, eventID, agentID string) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
