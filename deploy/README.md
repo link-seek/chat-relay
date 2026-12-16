@@ -17,12 +17,16 @@ repository, so a rollback is a digest/commit change.
 - `chat-relay-env` — the runtime environment: `CHAT_APP_ID`, `CHAT_APP_SECRET`,
   `UPSTREAM_BASE_URL`, `UPSTREAM_ORG_ID`, `UPSTREAM_PROJECT_ID`, `UPSTREAM_API_TOKEN`,
   `UPSTREAM_PROFILE_ID`, `RELAY_OPERATOR_IDS`.
-- `chat-relay-image-pull` — registry credentials when the package is private.
+- `chat-relay-image-pull` — only needed if the SWR repository is not public; the
+  publish workflow flips it to public so the cluster pulls anonymously.
 
 ## Releasing
 
 1. Merge the code change; the `publish` workflow builds and pushes
-   `ghcr.io/link-seek/chat-relay:sha-<commit>` and prints the digest in the run summary.
+   `swr.cn-north-9.myhuaweicloud.com/link-seek/chat-relay:sha-<commit>` (SWR is the
+   only registry the cluster pulls from) and prints the image digest in the run
+   summary. The `artifact` workflow pushes these manifests as a Flux OCI artifact
+   (`…/link-seek/chat-relay-manifests:latest`) for the cluster to pull.
 2. Replace `newTag: unreleased` with `digest: sha256:…` in `kustomization.yaml`
    (one line, same commit as the code when practical).
 3. Let the cluster reconcile; `/readyz` turns green when the database is open.

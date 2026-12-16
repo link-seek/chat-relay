@@ -1,0 +1,75 @@
+name: publish
+
+# Builds the image and pushes it to SWR (the only registry the cluster pulls from),
+# then makes the repository public so the cluster can pull anonymously.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      REG: swr.cn-north-9.myhuaweicloud.com/link-seek
+      IMAGE: swr.cn-north-9.myhuaweicloud.com/link-seek/chat-relay
+      SWR_LOGIN_USER: ${{ secrets.SWR_LOGIN_USER }}
+      SWR_LOGIN_PASS: ${{ secrets.SWR_LOGIN_PASS }}
+      AK: ${{ secrets.PROD_HCLOUD_AK }}
+      SK: ${{ secrets.PROD_HCLOUD_SK }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: build
+        run: docker build -t "chat-relay:ci" .
+
+      - name: push to SWR
+        run: |
+          set -euo pipefail
+          echo "$SWR_LOGIN_PASS" | docker login "$REG" -u "$SWR_LOGIN_USER" --password-stdin
+          tag="$IMAGE:sha-${GITHUB_SHA::12}"
+          docker tag chat-relay:ci "$tag"
+          docker push "$tag"
+          digest="$(docker image inspect "$tag" --format '{{index .RepoDigests 0}}' | sed 's/.*@//')"
+          echo "image=${tag}" >> "$GITHUB_STEP_SUMMARY"
+          echo "digest=${digest}" >> "$GITHUB_STEP_SUMMARY"
+          echo "pin this in deploy/kustomization.yaml:" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "$IMAGE@${digest}" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
+          docker logout "$REG" >/dev/null 2>&1 || true
+
+      - name: make SWR repo public (cluster pulls anonymously)
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os,hashlib,hmac,datetime,json,urllib.request,urllib.error
+          AK=os.environ["AK"].strip(); SK=os.environ["SK"].strip()
+          HOST="swr-api.cn-north-9.myhuaweicloud.com"
+          BASE="/v2/manage/namespaces/link-seek/repos/chat-relay"
+          def sign(method,canon,req,body):
+              t=datetime.datetime.utcnow().strftime('%Y%m%dT%H%M%SZ')
+              ph=hashlib.sha256(body).hexdigest()
+              ch=f"host:{HOST}\nx-sdk-date:{t}\n"; sh="host;x-sdk-date"
+              cr=f"{method}\n{canon}\n\n{ch}\n{sh}\n{ph}"
+              sts=f"SDK-HMAC-SHA256\n{t}\n{hashlib.sha256(cr.encode()).hexdigest()}"
+              sig=hmac.new(SK.encode(),sts.encode(),hashlib.sha256).hexdigest()
+              hdr={"Host":HOST,"X-Sdk-Date":t,"Content-Type":"application/json",
+                   "Authorization":f"SDK-HMAC-SHA256 Access={AK}, SignedHeaders={sh}, Signature={sig}"}
+              return hdr,req
+          body=json.dumps({"is_public":True}).encode()
+          h,p=sign("PATCH",BASE+"/",BASE,body)
+          try:
+              r=urllib.request.urlopen(urllib.request.Request("https://"+HOST+p,data=body,method="PATCH",headers=h),timeout=30)
+              print("make-public:",r.status)
+          except urllib.error.HTTPError as e:
+              print("make-public HTTP",e.code,e.read().decode()[:200])
+          PY

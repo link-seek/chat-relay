@@ -4,7 +4,7 @@ resources:
   - deployment.yaml
   - pvc.yaml
 images:
-  - name: ghcr.io/link-seek/chat-relay
+  - name: swr.cn-north-9.myhuaweicloud.com/link-seek/chat-relay
     # A tag is not a version. The publish workflow prints the digest for every build;
     # the release commit replaces `newTag` with `digest: sha256:…` in the same PR that
     # changes the code. Until a first image is published this stays unreleased so a
