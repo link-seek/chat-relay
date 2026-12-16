@@ -22,11 +22,11 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 
 | ID | Claim | How | Evidence | State |
 | -- | ----- | --- | -------- | ----- |
-| L1.1 | Mention in a group launches exactly one agent | T: routing table test + E | agent id bound to key | pending |
-| L1.2 | Second message in the same thread feeds the same agent | T | no second launch, input idempotency key | pending |
-| L1.3 | A different thread in the same group gets its own agent | T | two distinct bindings | pending |
-| L1.4 | Direct message starts and continues one agent | T + E | binding `dm:` | pending |
-| L1.5 | Duplicate delivery of the same event is a no-op | T | `processed_events` single row | pending |
+| L1.1 | Mention in a group launches exactly one agent | `bridge.TestFirstMentionLaunchesAndSecondInputs` + E | agent id bound to key | **T done**, E pending |
+| L1.2 | Second message in the same thread feeds the same agent | same test (launch count stays 1, input key asserted) | input idempotency key | **done** |
+| L1.3 | A different thread in the same group gets its own agent | `TestDifferentThreadsGetDifferentAgents` | two distinct bindings | **done** |
+| L1.4 | Direct message starts and continues one agent | `TestDirectMessageStartsWithoutMention` | binding `dm:` | **T done**, E pending |
+| L1.5 | Duplicate delivery of the same event is a no-op | `TestDuplicateEventIsNoOp` + `store.TestMarkEventIsIdempotent` | single row | **done** |
 | L1.6 | Long output is split at platform limits and keeps code blocks intact | T | chunk boundaries + reassembled text equal | pending |
 | L1.7 | Empty or error output does not spam the chat | T | no outbox row | pending |
 | L1.8 | Bot removed from a group does not crash the relay | T | error logged, worker continues | pending |
@@ -35,14 +35,14 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 
 | ID | Claim | How | Evidence | State |
 | -- | ----- | --- | -------- | ----- |
-| L2.1 | Permission card renders title, context and Allow/Deny | T (card JSON snapshot) + E | card payload | pending |
-| L2.2 | Allow resolves with option 0 and the agent continues | T + E | interaction state `resolved`, next output | pending |
-| L2.3 | Deny with a reason forwards the text upstream | T | resolve body includes `text` | pending |
-| L2.4 | Question cards render single, multi and free-text forms | T | card JSON variants | pending |
+| L2.1 | Permission card renders title, context and Allow/Deny | `TestReconcileSendsCardOncePerInteraction` (card JSON asserted) + E | card payload | **T done**, E pending |
+| L2.2 | Allow resolves with option 0 and the agent continues | `TestCardActionResolvesAndRefusesNonOperator` | resolved state | **T done**, E pending |
+| L2.3 | Deny with a reason forwards the text upstream | `upstream.TestResolveSendsAnswersAndDetectsConflict` | resolve body includes `text` | **done** |
+| L2.4 | Question cards render single, multi and free-text forms | buttons render; **free-text input not collected** | card JSON variants | **partial** |
 | L2.5 | Answering in the upstream dashboard first leaves the card read-only | M + T | card refreshed, no overwrite | pending |
 | L2.6 | Canceled interaction closes the card | T | card replaced with canceled state | pending |
-| L2.7 | Double click resolves once; the second attempt gets 409 and a refresh | T | two resolves, one effective | pending |
-| L2.8 | Non-operator clicks are rejected | T | toast returned, no upstream call | pending |
+| L2.7 | Double click resolves once; the second attempt gets 409 and a refresh | `TestCardActionConflictTreatedAsResolved` (409 absorbed); card refresh not implemented | one effective resolve | **partial** |
+| L2.8 | Non-operator clicks are rejected | `TestCardActionResolvesAndRefusesNonOperator` | `ErrNotOperator`, no upstream call | **done** |
 
 ## L3 — profiles and files
 
@@ -58,11 +58,11 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 
 | ID | Claim | How | Evidence | State |
 | -- | ----- | --- | -------- | ----- |
-| L4.1 | SSE reconnect resumes from the stored cursor (three drops) | T + M | reconnect log lines with sequence | pending |
+| L4.1 | SSE reconnect resumes from the stored cursor (three drops) | `TestRunStreamReconnectsAndResumes`, `TestNextBackoffCaps` | resume via stored cursor | **T done**, M pending |
 | L4.2 | Restart replays cursors and does not resend delivered messages | M | outbox states + no duplicate ids | pending |
-| L4.3 | Missed `tool_call_update` is caught by the reconcile sweep | T | pending interaction found | pending |
+| L4.3 | Missed `tool_call_update` is caught by the reconcile sweep | `TestReconcileSendsCardOncePerInteraction` | card posted from the durable list | **done** |
 | L4.4 | Chat rate limiting is retried with backoff and `Retry-After` honored | T | attempt timestamps | pending |
-| L4.5 | Outbox failure is bounded and marked `failed`, never silently dropped | T | attempts + state | pending |
+| L4.5 | Outbox failure is bounded and marked `failed`, never silently dropped | `TestFlushOutboxRetriesThenGivesUp`, `TestOutboxBackoffCaps` | attempts + failed state | **done** |
 
 ## L5 — security and operations
 
@@ -71,14 +71,14 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | L5.1 | Logs never contain tokens or secrets | T (redaction table) | scan of test output | pending |
 | L5.2 | Only allowlisted users can resolve interactions | T | rejection path covered | pending |
 | L5.3 | Resolution actor records the clicking user | T + E | upstream actor id | pending |
-| L5.4 | `/healthz` and `/readyz` behave; every other path 404s | T | status codes | pending |
+| L5.4 | `/healthz` and `/readyz` behave; every other path 404s | `cmd/relay.TestProbeEndpoints` | status codes | **done** |
 | L5.5 | Container runs non-root with a read-only root filesystem | M (deploy manifest) | pod spec | pending |
 
 ## L6 — delivery
 
 | ID | Claim | How | Evidence | State |
 | -- | ----- | --- | -------- | ----- |
-| L6.1 | CI builds a static binary (`CGO_ENABLED=0`) | CI job | `ldd` output empty | pending |
+| L6.1 | CI builds a static binary (`CGO_ENABLED=0`) | CI job | `static binary confirmed` | **done** |
 | L6.2 | Image and manifest are shipped in one commit, digest pinned | PR diff | digest + manifest | pending |
 | L6.3 | Deployment reaches Ready and stays up 24h without intervention | M | uptime + restart count | pending |
 | L6.4 | Rollback by digest succeeds and the probe turns green | M | digest swap + probe | pending |
