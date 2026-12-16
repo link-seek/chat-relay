@@ -5,6 +5,9 @@ metadata:
   labels:
     app.kubernetes.io/name: chat-relay
 spec:
+  # Explicit storage class: the namespace's other PVCs use longhorn; relying on a
+  # cluster default left the claim unbound.
+  storageClassName: longhorn
   accessModes:
     - ReadWriteOnce
   resources:

@@ -20,8 +20,13 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      # Mirror the sibling workloads in this namespace: pin to amd64 (the image is built
+      # amd64-only) and reuse the namespace's existing SWR pull secret.
+      nodeSelector:
+        kubernetes.io/arch: amd64
       containers:
         - name: relay
           image: swr.cn-north-9.myhuaweicloud.com/link-seek/chat-relay
@@ -71,4 +76,4 @@ spec:
           persistentVolumeClaim:
             claimName: chat-relay-state
       imagePullSecrets:
-        - name: chat-relay-image-pull
+        - name: swr-pull
