@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
+  - pvc.yaml
+images:
+  - name: ghcr.io/link-seek/chat-relay
+    # A tag is not a version. The publish workflow prints the digest for every build;
+    # the release commit replaces `newTag` with `digest: sha256:…` in the same PR that
+    # changes the code. Until a first image is published this stays unreleased so a
+    # rollout cannot silently pull something unexpected.
+    newTag: unreleased
+# The Secret `chat-relay-env` and the pull secret `chat-relay-image-pull` are created
+# outside this repository (external secret manager). No credentials live here.
