@@ -19,11 +19,14 @@ import (
 type AgentClient interface {
 	Launch(ctx context.Context, req upstream.LaunchRequest) (upstream.Agent, error)
 	SendInput(ctx context.Context, agentID, text string, actor upstream.Actor, idempotencyKey string) error
+	OpenInteractions(ctx context.Context, agentID string) ([]upstream.Interaction, error)
+	Resolve(ctx context.Context, agentID, interactionID string, answers []upstream.Answer, actor upstream.Actor) (upstream.Interaction, error)
 }
 
 // Sender posts messages back to the chat platform.
 type Sender interface {
 	SendText(ctx context.Context, chatID, text, uuid string) (string, error)
+	SendCard(ctx context.Context, chatID, cardJSON, uuid string) (string, error)
 }
 
 // Options wires the bridge.
@@ -35,6 +38,8 @@ type Options struct {
 	ProfileID string
 	// TenantID is recorded as the actor's provider tenant on every inbound message.
 	TenantID string
+	// OperatorIDs is the allowlist of users allowed to answer interaction cards.
+	OperatorIDs []string
 	Logger   *slog.Logger
 }
 
@@ -46,6 +51,7 @@ type Bridge struct {
 	streamer  Streamer
 	profileID string
 	tenantID  string
+	operators []string
 	log       *slog.Logger
 	backoff   time.Duration
 }
@@ -69,6 +75,7 @@ func New(opts Options) (*Bridge, error) {
 		streamer:  opts.Streamer,
 		profileID: opts.ProfileID,
 		tenantID:  opts.TenantID,
+		operators: append([]string(nil), opts.OperatorIDs...),
 		log:       logger,
 		backoff:   defaultBackoff,
 	}, nil
