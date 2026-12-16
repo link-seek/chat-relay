@@ -1,14 +1,31 @@
 # deploy
 
-Kubernetes manifests for the relay ship here, in the **same commit** as the image
-digest they pin. Nothing in this directory is applied by hand: the cluster reconciles
-this repository's `main` branch, so a rollback is a digest or commit change.
+Kubernetes manifests for the relay, shipped in the **same commit** as the image tag or
+digest they pin. Nothing here is applied by hand: the cluster reconciles this
+repository, so a rollback is a digest/commit change.
 
-Planned contents (added in M5/M6):
+## Files
 
-- `deployment.yaml` — single replica, non-root, read-only root filesystem, `RELAY_DB_PATH`
-  on a `PersistentVolumeClaim`, probes on `/healthz` and `/readyz`.
-- `pvc.yaml` — state volume. One replica owns the SQLite file; scaling out is out of scope.
-- `secret-ref.yaml` — reference to the externally managed Secret holding chat credentials
-  and the upstream token. No secret values live in this repository.
-- `kustomization.yaml` — ties the above together and pins the image digest.
+| File | Purpose |
+| ---- | ------- |
+| `deployment.yaml` | one replica (`Recreate` strategy: the SQLite file is single-writer), non-root, read-only root filesystem, probes on `/healthz` and `/readyz`, state on a PVC |
+| `pvc.yaml` | the state volume (`RELAY_DB_PATH=/data/relay.db`) |
+| `kustomization.yaml` | ties them together and carries the image pin |
+
+## Secrets (created outside this repo)
+
+- `chat-relay-env` — the runtime environment: `CHAT_APP_ID`, `CHAT_APP_SECRET`,
+  `UPSTREAM_BASE_URL`, `UPSTREAM_ORG_ID`, `UPSTREAM_PROJECT_ID`, `UPSTREAM_API_TOKEN`,
+  `UPSTREAM_PROFILE_ID`, `RELAY_OPERATOR_IDS`.
+- `chat-relay-image-pull` — registry credentials when the package is private.
+
+## Releasing
+
+1. Merge the code change; the `publish` workflow builds and pushes
+   `ghcr.io/link-seek/chat-relay:sha-<commit>` and prints the digest in the run summary.
+2. Replace `newTag: unreleased` with `digest: sha256:…` in `kustomization.yaml`
+   (one line, same commit as the code when practical).
+3. Let the cluster reconcile; `/readyz` turns green when the database is open.
+
+Rollback: change the digest back to the previous one and reconcile. The database file is
+untouched by a rollback.
