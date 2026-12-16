@@ -158,6 +158,16 @@ func run() error {
 		}
 	}()
 
+	// The outbox drains queued agent output; it owns no external connection, so it
+	// simply stops with the context.
+	outboxDone := make(chan struct{})
+	go func() {
+		defer close(outboxDone)
+		if err := relay.RunOutbox(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("outbox worker stopped", "error", err)
+		}
+	}()
+
 	connectorErr := make(chan error, 1)
 	go func() {
 		connectorErr <- connector.Start(ctx)
@@ -183,6 +193,7 @@ func run() error {
 		logger.Warn("stop long connection", "error", err)
 	}
 	workers.wait()
+	<-outboxDone
 	return nil
 }
 
