@@ -60,3 +60,57 @@ jobs:
             echo "binary is dynamically linked" >&2
             exit 1
           fi
+
+  # Builds the shipped artifact and proves it is a shell-less, non-root image whose
+  # binary fails closed when configuration is missing.
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: build image
+        run: docker build -t "chat-relay:ci" .
+
+      - name: verify distroless — no shell
+        run: |
+          set +e
+          out="$(docker run --rm --entrypoint /bin/sh chat-relay:ci -c 'echo shell-exists' 2>&1)"
+          rc=$?
+          set -e
+          echo "$out"
+          if [ $rc -eq 0 ]; then
+            echo "verification failed: image has /bin/sh" >&2
+            exit 1
+          fi
+          echo "no shell in image (expected)"
+
+      - name: verify binary fails closed without configuration
+        run: |
+          set +e
+          out="$(docker run --rm --entrypoint /relay chat-relay:ci 2>&1)"
+          rc=$?
+          set -e
+          echo "$out"
+          if [ $rc -eq 0 ]; then
+            echo "verification failed: binary started without configuration" >&2
+            exit 1
+          fi
+          if ! echo "$out" | grep -q "missing required environment variables"; then
+            echo "verification failed: unexpected failure mode" >&2
+            exit 1
+          fi
+          echo "binary fails closed on missing configuration (expected)"
+
+      - name: verify non-root user
+        run: |
+          user="$(docker image inspect chat-relay:ci --format '{{.Config.User}}')"
+          echo "image user: ${user:-<empty>}"
+          case "$user" in
+            ""|0|root|root:root)
+              echo "verification failed: image runs as root" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: image size
+        run: docker image inspect chat-relay:ci --format 'size={{.Size}} bytes'
