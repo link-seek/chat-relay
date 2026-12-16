@@ -1,0 +1,264 @@
+// Package store persists relay state: which agent serves which conversation, which
+// events were already handled, how far each stream was consumed, and what still has to
+// be sent to the chat platform.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite" // pure-Go driver: keeps the binary static
+)
+
+// Store wraps a single-writer SQLite database.
+type Store struct {
+	db *sql.DB
+}
+
+// Outbox is one pending chat API call.
+type Outbox struct {
+	ID           int64
+	Conversation string
+	Payload      string
+	Attempts     int
+}
+
+// Open opens (and creates) the database file and applies migrations.
+func Open(ctx context.Context, path string) (*Store, error) {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return nil, fmt.Errorf("create database directory: %w", err)
+		}
+	}
+	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+	// SQLite tolerates exactly one writer; keeping the pool at one connection avoids
+	// "database is locked" surprises under a burst of chat events.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("ping database: %w", err)
+	}
+
+	store := &Store{db: db}
+	if err := store.migrate(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return store, nil
+}
+
+// Close releases the database handle.
+func (s *Store) Close() error { return s.db.Close() }
+
+// Ping verifies the database still answers; readiness uses it.
+func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+
+const schema = `
+CREATE TABLE IF NOT EXISTS conversations (
+  key         TEXT PRIMARY KEY,
+  agent_id    TEXT NOT NULL,
+  profile_id  TEXT NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS processed_events (
+  event_id    TEXT PRIMARY KEY,
+  agent_id    TEXT,
+  created_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS interactions (
+  id           TEXT PRIMARY KEY,
+  agent_id     TEXT NOT NULL,
+  conversation TEXT NOT NULL,
+  message_id   TEXT NOT NULL DEFAULT '',
+  kind         TEXT NOT NULL,
+  state        TEXT NOT NULL,
+  updated_at   INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cursors (
+  agent_id      TEXT PRIMARY KEY,
+  last_sequence INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS outbox (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation TEXT NOT NULL,
+  payload      TEXT NOT NULL,
+  state        TEXT NOT NULL DEFAULT 'pending',
+  attempts     INTEGER NOT NULL DEFAULT 0,
+  next_at      INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS outbox_due ON outbox (state, next_at);
+CREATE INDEX IF NOT EXISTS interactions_open ON interactions (state, agent_id);
+`
+
+func (s *Store) migrate(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, schema); err != nil {
+		return fmt.Errorf("apply schema: %w", err)
+	}
+	return nil
+}
+
+// Bind records that a conversation is served by an agent.
+func (s *Store) Bind(ctx context.Context, key, agentID, profileID string) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO conversations (key, agent_id, profile_id, created_at) VALUES (?, ?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET agent_id = excluded.agent_id, profile_id = excluded.profile_id`,
+		key, agentID, profileID, time.Now().UTC().Unix())
+	if err != nil {
+		return fmt.Errorf("bind conversation: %w", err)
+	}
+	return nil
+}
+
+// AgentFor returns the agent bound to a conversation key.
+func (s *Store) AgentFor(ctx context.Context, key string) (string, bool, error) {
+	var agentID string
+	err := s.db.QueryRowContext(ctx, `SELECT agent_id FROM conversations WHERE key = ?`, key).Scan(&agentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("lookup conversation: %w", err)
+	}
+	return agentID, true, nil
+}
+
+// Unbind removes a conversation binding so the next message starts a fresh agent.
+func (s *Store) Unbind(ctx context.Context, key string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM conversations WHERE key = ?`, key)
+	if err != nil {
+		return fmt.Errorf("unbind conversation: %w", err)
+	}
+	return nil
+}
+
+// MarkEvent records a chat event and reports whether it is the first time we see it.
+func (s *Store) MarkEvent(ctx context.Context, eventID, agentID string) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`INSERT OR IGNORE INTO processed_events (event_id, agent_id, created_at) VALUES (?, ?, ?)`,
+		eventID, agentID, time.Now().UTC().Unix())
+	if err != nil {
+		return false, fmt.Errorf("mark event: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("mark event rows: %w", err)
+	}
+	return affected == 1, nil
+}
+
+// Cursor returns the last consumed stream sequence, or 0 when the stream never started.
+func (s *Store) Cursor(ctx context.Context, agentID string) (int64, error) {
+	var seq int64
+	err := s.db.QueryRowContext(ctx, `SELECT last_sequence FROM cursors WHERE agent_id = ?`, agentID).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read cursor: %w", err)
+	}
+	return seq, nil
+}
+
+// SetCursor stores the highest consumed sequence. Lower values are ignored so an
+// out-of-order write can never rewind a stream.
+func (s *Store) SetCursor(ctx context.Context, agentID string, seq int64) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO cursors (agent_id, last_sequence) VALUES (?, ?)
+		 ON CONFLICT(agent_id) DO UPDATE SET last_sequence = MAX(last_sequence, excluded.last_sequence)`,
+		agentID, seq)
+	if err != nil {
+		return fmt.Errorf("set cursor: %w", err)
+	}
+	return nil
+}
+
+// Enqueue adds an outbound chat call to the outbox and returns its id.
+func (s *Store) Enqueue(ctx context.Context, conversation, payload string) (int64, error) {
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO outbox (conversation, payload, next_at) VALUES (?, ?, 0)`,
+		conversation, payload)
+	if err != nil {
+		return 0, fmt.Errorf("enqueue outbox: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("outbox id: %w", err)
+	}
+	return id, nil
+}
+
+// DueOutbox returns pending calls whose retry time has arrived, oldest first.
+func (s *Store) DueOutbox(ctx context.Context, now time.Time, limit int) ([]Outbox, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, conversation, payload, attempts FROM outbox
+		 WHERE state = 'pending' AND next_at <= ? ORDER BY id LIMIT ?`,
+		now.UTC().Unix(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("due outbox: %w", err)
+	}
+	defer rows.Close()
+
+	var items []Outbox
+	for rows.Next() {
+		var item Outbox
+		if err := rows.Scan(&item.ID, &item.Conversation, &item.Payload, &item.Attempts); err != nil {
+			return nil, fmt.Errorf("scan outbox: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate outbox: %w", err)
+	}
+	return items, nil
+}
+
+// MarkSent removes a delivered call from the pending set.
+func (s *Store) MarkSent(ctx context.Context, id int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE outbox SET state = 'sent' WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("mark outbox sent: %w", err)
+	}
+	return nil
+}
+
+// MarkRetry schedules another attempt and records it.
+func (s *Store) MarkRetry(ctx context.Context, id int64, attempts int, nextAt time.Time, reason string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE outbox SET attempts = ?, next_at = ?, state = 'pending' WHERE id = ?`,
+		attempts, nextAt.UTC().Unix(), id)
+	if err != nil {
+		return fmt.Errorf("mark outbox retry (%s): %w", reason, err)
+	}
+	return nil
+}
+
+// MarkFailed gives up on a call after permanent errors or the attempt budget.
+func (s *Store) MarkFailed(ctx context.Context, id int64, attempts int, reason string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE outbox SET attempts = ?, state = 'failed' WHERE id = ?`,
+		attempts, id)
+	if err != nil {
+		return fmt.Errorf("mark outbox failed (%s): %w", reason, err)
+	}
+	return nil
+}

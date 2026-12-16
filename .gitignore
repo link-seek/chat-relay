@@ -1,0 +1,22 @@
+# build artifacts
+/relay
+/bin/
+/dist/
+
+# local state
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+
+# secrets and local env
+.env
+.env.local
+.env.*.local
+
+# editor / OS
+.idea/
+.vscode/
+.DS_Store
+*.swp

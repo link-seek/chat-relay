@@ -1,0 +1,62 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  GOPROXY: https://goproxy.cn,direct
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+
+      - name: resolve modules
+        run: go mod tidy
+
+      - name: format (advisory)
+        continue-on-error: true
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "not gofmt'd (advisory until the local toolchain exists):"
+            echo "$unformatted"
+            gofmt -d . | head -200
+          fi
+
+      - name: vet
+        run: go vet ./...
+
+      # -race needs cgo; this step is the only one that enables it.
+      - name: test
+        env:
+          CGO_ENABLED: "1"
+        run: go test ./... -race -count=1
+
+      # Everything below proves the shipped binary is static.
+      - name: static build
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags="-s -w" -o relay ./cmd/relay
+
+      - name: verify no dynamic dependencies
+        run: |
+          ls -lh relay
+          if ldd relay 2>&1 | grep -q "not a dynamic executable"; then
+            echo "static binary confirmed"
+          else
+            ldd relay || true
+            echo "binary is dynamically linked" >&2
+            exit 1
+          fi
