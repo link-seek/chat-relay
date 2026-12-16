@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -95,7 +96,16 @@ func (b *Bridge) FlushOutbox(ctx context.Context) (int, error) {
 				b.log.Error("outbox message dropped", "conversation", item.Conversation, "attempts", attempts, "error", err)
 				continue
 			}
-			if err := b.store.MarkRetry(ctx, item.ID, attempts, b.now().Add(outboxBackoff(attempts)), err.Error()); err != nil && firstErr == nil {
+			delay := outboxBackoff(attempts)
+			var chatErr *chat.Error
+			if errors.As(err, &chatErr) && chatErr.RetryAfter > 0 {
+				// The platform told us exactly how long to wait; clamp it to our ceiling.
+				delay = chatErr.RetryAfter
+				if delay > outboxMaxBackoff {
+					delay = outboxMaxBackoff
+				}
+			}
+			if err := b.store.MarkRetry(ctx, item.ID, attempts, b.now().Add(delay), err.Error()); err != nil && firstErr == nil {
 				firstErr = err
 			}
 			continue

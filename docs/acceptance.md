@@ -59,16 +59,16 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | ID | Claim | How | Evidence | State |
 | -- | ----- | --- | -------- | ----- |
 | L4.1 | SSE reconnect resumes from the stored cursor (three drops) | `TestRunStreamReconnectsAndResumes`, `TestNextBackoffCaps` | resume via stored cursor | **T done**, M pending |
-| L4.2 | Restart replays cursors and does not resend delivered messages | M | outbox states + no duplicate ids | pending |
+| L4.2 | Restart replays cursors and does not resend delivered messages | startup reconcile sweep added (`TestReconcileOnceSweepsRunningAgents`); cursor replay covered by L4.1 | sweep touches every running agent | **partial** |
 | L4.3 | Missed `tool_call_update` is caught by the reconcile sweep | `TestReconcileSendsCardOncePerInteraction` | card posted from the durable list | **done** |
-| L4.4 | Chat rate limiting is retried with backoff and `Retry-After` honored | T | attempt timestamps | pending |
+| L4.4 | Chat rate limiting is retried with backoff and `Retry-After` honored | `chat.TestSendTextParsesRetryAfter`, `bridge.TestFlushOutboxHonorsRetryAfter` | 30s not retried, 91s due | **done** |
 | L4.5 | Outbox failure is bounded and marked `failed`, never silently dropped | `TestFlushOutboxRetriesThenGivesUp`, `TestOutboxBackoffCaps` | attempts + failed state | **done** |
 
 ## L5 — security and operations
 
 | ID | Claim | How | Evidence | State |
 | -- | ----- | --- | -------- | ----- |
-| L5.1 | Logs never contain tokens or secrets | T (redaction table) | scan of test output | pending |
+| L5.1 | Logs never contain tokens or secrets | `redact.TestHandlerRedactsMessageAndAttrs`, `cmd/relay.TestNewLoggerRedactsSecrets` | scan of log output | **done** |
 | L5.2 | Only allowlisted users can resolve interactions | T | rejection path covered | pending |
 | L5.3 | Resolution actor records the clicking user | T + E | upstream actor id | pending |
 | L5.4 | `/healthz` and `/readyz` behave; every other path 404s | `cmd/relay.TestProbeEndpoints` | status codes | **done** |
