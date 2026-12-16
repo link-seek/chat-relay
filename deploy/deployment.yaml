@@ -24,7 +24,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: relay
-          image: ghcr.io/link-seek/chat-relay
+          image: swr.cn-north-9.myhuaweicloud.com/link-seek/chat-relay
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
