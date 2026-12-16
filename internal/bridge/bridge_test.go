@@ -51,6 +51,12 @@ type fakeSender struct {
 	chats []string
 }
 
+func (f *fakeSender) Sent() ([]string, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.chats...), append([]string(nil), f.sent...)
+}
+
 func (f *fakeSender) SendText(_ context.Context, chatID, text, _ string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -243,7 +249,8 @@ func TestReplyRoutesToBoundChat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reply: %v", err)
 	}
-	if len(sender.sent) != 1 || sender.sent[0] != "done" || sender.chats[0] != "oc-1" {
-		t.Fatalf("sent = %#v chats = %#v", sender.sent, sender.chats)
+	chats, sent := sender.Sent()
+	if len(sent) != 1 || sent[0] != "done" || chats[0] != "oc-1" {
+		t.Fatalf("sent = %#v chats = %#v", sent, chats)
 	}
 }
