@@ -112,18 +112,23 @@ func (a *API) TenantToken(ctx context.Context) (string, error) {
 
 // SendText posts a text message to a chat. A non-empty uuid makes the send idempotent.
 func (a *API) SendText(ctx context.Context, chatID, text, uuid string) (string, error) {
-	token, err := a.TenantToken(ctx)
-	if err != nil {
-		return "", err
-	}
 	content, err := json.Marshal(map[string]string{"text": text})
 	if err != nil {
 		return "", fmt.Errorf("chat api: encode content: %w", err)
 	}
+	return a.sendMessage(ctx, chatID, "text", string(content), uuid)
+}
+
+// sendMessage posts one message of any type and returns its message id.
+func (a *API) sendMessage(ctx context.Context, chatID, msgType, content, uuid string) (string, error) {
+	token, err := a.TenantToken(ctx)
+	if err != nil {
+		return "", err
+	}
 	body := map[string]string{
 		"receive_id": chatID,
-		"msg_type":   "text",
-		"content":    string(content),
+		"msg_type":   msgType,
+		"content":    content,
 	}
 	if uuid != "" {
 		body["uuid"] = uuid

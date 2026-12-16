@@ -15,14 +15,18 @@ import (
 )
 
 type fakeAgents struct {
-	mu          sync.Mutex
-	launches    []upstream.LaunchRequest
-	inputs      []string
-	inputKeys   []string
-	launchCalls int
-	inputCalls  int
-	launchErr   error
-	inputErr    error
+	mu           sync.Mutex
+	launches     []upstream.LaunchRequest
+	inputs       []string
+	inputKeys    []string
+	launchCalls  int
+	inputCalls   int
+	launchErr    error
+	inputErr     error
+	interactions []upstream.Interaction
+	openErr      error
+	resolves     []string
+	resolveErr   error
 }
 
 func (f *fakeAgents) Launch(_ context.Context, req upstream.LaunchRequest) (upstream.Agent, error) {
@@ -36,6 +40,22 @@ func (f *fakeAgents) Launch(_ context.Context, req upstream.LaunchRequest) (upst
 	return upstream.Agent{ID: "agt_" + req.IdempotencyKey}, nil
 }
 
+func (f *fakeAgents) OpenInteractions(_ context.Context, _ string) ([]upstream.Interaction, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.interactions, f.openErr
+}
+
+func (f *fakeAgents) Resolve(_ context.Context, _, interactionID string, answers []upstream.Answer, _ upstream.Actor) (upstream.Interaction, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resolves = append(f.resolves, interactionID)
+	if f.resolveErr != nil {
+		return upstream.Interaction{}, f.resolveErr
+	}
+	return upstream.Interaction{ID: interactionID, State: "resolved"}, nil
+}
+
 func (f *fakeAgents) SendInput(_ context.Context, _ string, text string, _ upstream.Actor, key string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -46,15 +66,31 @@ func (f *fakeAgents) SendInput(_ context.Context, _ string, text string, _ upstr
 }
 
 type fakeSender struct {
-	mu   sync.Mutex
-	sent []string
+	mu    sync.Mutex
+	sent  []string
 	chats []string
+	cards []string
+	cardChats []string
 }
 
 func (f *fakeSender) Sent() ([]string, []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.chats...), append([]string(nil), f.sent...)
+}
+
+func (f *fakeSender) Cards() ([]string, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.cardChats...), append([]string(nil), f.cards...)
+}
+
+func (f *fakeSender) SendCard(_ context.Context, chatID, cardJSON, _ string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cards = append(f.cards, cardJSON)
+	f.cardChats = append(f.cardChats, chatID)
+	return "om-card-1", nil
 }
 
 func (f *fakeSender) SendText(_ context.Context, chatID, text, _ string) (string, error) {

@@ -297,3 +297,76 @@ func (s *Store) MarkFailed(ctx context.Context, id int64, attempts int, reason s
 	}
 	return nil
 }
+
+// InteractionRecord is one cached interaction and the card that presents it.
+type InteractionRecord struct {
+	ID           string
+	AgentID      string
+	Conversation string
+	MessageID    string
+	Kind         string
+	State        string
+}
+
+// UpsertInteraction records an interaction and the chat message carrying its card.
+func (s *Store) UpsertInteraction(ctx context.Context, rec InteractionRecord) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO interactions (id, agent_id, conversation, message_id, kind, state, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET
+		   message_id = excluded.message_id,
+		   state = excluded.state,
+		   updated_at = excluded.updated_at`,
+		rec.ID, rec.AgentID, rec.Conversation, rec.MessageID, rec.Kind, rec.State, time.Now().UTC().Unix())
+	if err != nil {
+		return fmt.Errorf("upsert interaction: %w", err)
+	}
+	return nil
+}
+
+// Interaction returns one cached interaction.
+func (s *Store) Interaction(ctx context.Context, id string) (InteractionRecord, bool, error) {
+	var rec InteractionRecord
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, agent_id, conversation, message_id, kind, state FROM interactions WHERE id = ?`, id).
+		Scan(&rec.ID, &rec.AgentID, &rec.Conversation, &rec.MessageID, &rec.Kind, &rec.State)
+	if errors.Is(err, sql.ErrNoRows) {
+		return InteractionRecord{}, false, nil
+	}
+	if err != nil {
+		return InteractionRecord{}, false, fmt.Errorf("lookup interaction: %w", err)
+	}
+	return rec, true, nil
+}
+
+// SetInteractionState updates the cached state of an interaction.
+func (s *Store) SetInteractionState(ctx context.Context, id, state string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE interactions SET state = ?, updated_at = ? WHERE id = ?`,
+		state, time.Now().UTC().Unix(), id)
+	if err != nil {
+		return fmt.Errorf("update interaction state: %w", err)
+	}
+	return nil
+}
+
+// OpenInteractionsFor lists cached interactions that are still open for an agent.
+func (s *Store) OpenInteractionsFor(ctx context.Context, agentID string) ([]InteractionRecord, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, agent_id, conversation, message_id, kind, state FROM interactions
+		 WHERE agent_id = ? AND state = 'open'`, agentID)
+	if err != nil {
+		return nil, fmt.Errorf("list open interactions: %w", err)
+	}
+	defer rows.Close()
+
+	var out []InteractionRecord
+	for rows.Next() {
+		var rec InteractionRecord
+		if err := rows.Scan(&rec.ID, &rec.AgentID, &rec.Conversation, &rec.MessageID, &rec.Kind, &rec.State); err != nil {
+			return nil, fmt.Errorf("scan interaction: %w", err)
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
