@@ -35,11 +35,25 @@ func TestBindLookupUnbind(t *testing.T) {
 		t.Fatalf("unknown key = %q,%v,%v", agent, ok, err)
 	}
 
+	key, ok, err := s.ConversationFor(ctx, "agent-a")
+	if err != nil || !ok || key != "dm:chat1" {
+		t.Fatalf("conversation for agent = %q,%v,%v", key, ok, err)
+	}
+
+	bindings, err := s.Bindings(ctx)
+	if err != nil || bindings["dm:chat1"] != "agent-a" || len(bindings) != 1 {
+		t.Fatalf("bindings = %#v err=%v", bindings, err)
+	}
+
 	if err := s.Unbind(ctx, "dm:chat1"); err != nil {
 		t.Fatalf("unbind: %v", err)
-	}
+}
+
 	if _, ok, err := s.AgentFor(ctx, "dm:chat1"); err != nil || ok {
 		t.Fatalf("binding survived unbind: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := s.ConversationFor(ctx, "agent-a"); err != nil || ok {
+		t.Fatalf("reverse binding survived unbind: ok=%v err=%v", ok, err)
 	}
 }
 
@@ -108,7 +122,6 @@ func TestOutboxLifecycle(t *testing.T) {
 		t.Fatalf("sent item still pending: %#v", due)
 	}
 
-	// A retry scheduled in the future must not be picked up yet.
 	id2, err := s.Enqueue(ctx, "dm:chat2", `{"text":"later"}`)
 	if err != nil {
 		t.Fatalf("enqueue 2: %v", err)
