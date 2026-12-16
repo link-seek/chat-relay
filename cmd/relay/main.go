@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,11 +11,18 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
+	larkcallback "github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
+	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
+
+	"github.com/link-seek/chat-relay/internal/bridge"
+	"github.com/link-seek/chat-relay/internal/chat"
 	"github.com/link-seek/chat-relay/internal/config"
 	"github.com/link-seek/chat-relay/internal/store"
+	"github.com/link-seek/chat-relay/internal/upstream"
 )
 
 func main() {
@@ -45,6 +53,98 @@ func run() error {
 		}
 	}()
 
+	chatAPI, err := chat.NewAPI(chat.APIOptions{
+		AppID:     cfg.ChatAppID,
+		AppSecret: cfg.ChatAppSecret,
+	})
+	if err != nil {
+		return fmt.Errorf("chat api: %w", err)
+	}
+
+	upstreamClient, err := upstream.New(upstream.Options{
+		BaseURL:   cfg.UpstreamBaseURL,
+		OrgID:     cfg.UpstreamOrgID,
+		ProjectID: cfg.UpstreamProjectID,
+		Token:     cfg.UpstreamAPIToken,
+	})
+	if err != nil {
+		return fmt.Errorf("upstream client: %w", err)
+	}
+
+	// workers tracks running stream workers so a newly launched agent starts one
+	// exactly once.
+	workers := newWorkerPool(ctx, cfg.ReconcileInterval, logger)
+
+	relay, err := bridge.New(bridge.Options{
+		Store:             st,
+		Agents:            upstreamClient,
+		Sender:            chatAPI,
+		Streamer:          upstreamClient,
+		ProfileID:         cfg.UpstreamProfileID,
+		TenantID:          cfg.UpstreamOrgID,
+		OperatorIDs:       cfg.OperatorIDs,
+		OnAgentRegistered: workers.startStream,
+		Logger:            logger,
+	})
+	if err != nil {
+		return fmt.Errorf("bridge: %w", err)
+	}
+	workers.attach(relay)
+
+	handlers := chat.Handlers{
+		OnMessage: func(ctx context.Context, event *larkim.P2MessageReceiveV1) error {
+			raw, err := json.Marshal(event)
+			if err != nil {
+				return fmt.Errorf("encode message event: %w", err)
+			}
+			msg, err := chat.ParseMessageEvent(raw)
+			if err != nil {
+				logger.Warn("unsupported message", "error", err)
+				return nil
+			}
+			return relay.HandleMessage(ctx, msg)
+		},
+		OnCard: func(ctx context.Context, event *larkcallback.CardActionTriggerEvent) (*larkcallback.CardActionTriggerResponse, error) {
+			raw, err := json.Marshal(event)
+			if err != nil {
+				return nil, fmt.Errorf("encode card event: %w", err)
+			}
+			action, err := chat.ParseCardAction(raw)
+			if err != nil {
+				logger.Warn("unsupported card action", "error", err)
+				return nil, nil
+			}
+			if err := relay.HandleCardAction(ctx, action); err != nil {
+				if errors.Is(err, bridge.ErrNotOperator) {
+					return &larkcallback.CardActionTriggerResponse{
+						Toast: &larkcallback.Toast{Type: "warning", Content: "Only the configured operators can answer this."},
+					}, nil
+				}
+				logger.Error("card action failed", "error", err)
+			}
+			return &larkcallback.CardActionTriggerResponse{
+				Toast: &larkcallback.Toast{Type: "success", Content: "Sent."},
+			}, nil
+		},
+	}
+
+	connector := chat.NewConnector(cfg.ChatAppID, cfg.ChatAppSecret, handlers, logger)
+
+	// Every conversation bound before this start needs a worker too.
+	bindings, err := st.Bindings(ctx)
+	if err != nil {
+		return fmt.Errorf("list bindings: %w", err)
+	}
+	for _, agentID := range bindings {
+		workers.startStream(agentID)
+	}
+	logger.Info("relay ready",
+		"db", cfg.DBPath,
+		"agents", len(bindings),
+		"operators", len(cfg.OperatorIDs),
+		"reconcile_interval", cfg.ReconcileInterval.String(),
+	)
+
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           probeHandler(st),
@@ -58,29 +158,108 @@ func run() error {
 		}
 	}()
 
-	// The long connection, per-agent stream workers, outbox worker and reconcile sweep
-	// are wired here in M1..M4. They all share ctx and are owned by one errgroup.
-
-	logger.Info("relay ready",
-		"db", cfg.DBPath,
-		"reconcile_interval", cfg.ReconcileInterval.String(),
-		"operators", len(cfg.OperatorIDs),
-	)
+	connectorErr := make(chan error, 1)
+	go func() {
+		connectorErr <- connector.Start(ctx)
+	}()
 
 	select {
 	case <-ctx.Done():
 		logger.Info("shutdown requested")
 	case err := <-serverErr:
 		return fmt.Errorf("probe server: %w", err)
+	case err := <-connectorErr:
+		if err != nil {
+			return fmt.Errorf("long connection: %w", err)
+		}
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("shutdown probe server: %w", err)
+		logger.Warn("shutdown probe server", "error", err)
 	}
+	if err := connector.Stop(shutdownCtx); err != nil {
+		logger.Warn("stop long connection", "error", err)
+	}
+	workers.wait()
 	return nil
 }
+
+// workerPool owns one stream worker per agent plus the reconciliation sweep.
+type workerPool struct {
+	ctx        context.Context
+	relay      *bridge.Bridge
+	interval   time.Duration
+	log        *slog.Logger
+	mu         sync.Mutex
+	running    map[string]struct{}
+	wg         sync.WaitGroup
+}
+
+func newWorkerPool(ctx context.Context, interval time.Duration, log *slog.Logger) *workerPool {
+	return &workerPool{ctx: ctx, interval: interval, log: log, running: make(map[string]struct{})}
+}
+
+// attach is called once the bridge exists (the pool needs it to run a worker).
+func (p *workerPool) attach(relay *bridge.Bridge) *workerPool {
+	p.relay = relay
+	go p.reconcileLoop()
+	return p
+}
+
+// startStream launches a worker for an agent unless one already runs.
+func (p *workerPool) startStream(agentID string) {
+	p.mu.Lock()
+	if _, exists := p.running[agentID]; exists {
+		p.mu.Unlock()
+		return
+	}
+	p.running[agentID] = struct{}{}
+	p.mu.Unlock()
+
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		defer func() {
+			p.mu.Lock()
+			delete(p.running, agentID)
+			p.mu.Unlock()
+		}()
+		if err := p.relay.RunStream(p.ctx, agentID); err != nil && p.ctx.Err() == nil {
+			p.log.Error("stream worker stopped", "agent_id", agentID, "error", err)
+		}
+	}()
+}
+
+// reconcileLoop periodically re-reads open interactions for every bound agent.
+func (p *workerPool) reconcileLoop() {
+	if p.interval <= 0 {
+		return
+	}
+	ticker := time.NewTicker(p.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-p.ctx.Done():
+			return
+		case <-ticker.C:
+			p.mu.Lock()
+			agents := make([]string, 0, len(p.running))
+			for id := range p.running {
+				agents = append(agents, id)
+			}
+			p.mu.Unlock()
+			for _, agentID := range agents {
+				if err := p.relay.ReconcileInteractions(p.ctx, agentID); err != nil && p.ctx.Err() == nil {
+					p.log.Warn("reconcile failed", "agent_id", agentID, "error", err)
+				}
+			}
+		}
+	}
+}
+
+func (p *workerPool) wait() { p.wg.Wait() }
 
 // probeHandler exposes liveness and readiness only; everything else is 404.
 func probeHandler(st *store.Store) http.Handler {

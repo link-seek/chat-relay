@@ -40,6 +40,9 @@ type Options struct {
 	TenantID string
 	// OperatorIDs is the allowlist of users allowed to answer interaction cards.
 	OperatorIDs []string
+	// OnAgentRegistered is called with each newly bound agent id, so the caller can
+	// start a stream worker for it.
+	OnAgentRegistered func(agentID string)
 	Logger   *slog.Logger
 }
 
@@ -52,6 +55,7 @@ type Bridge struct {
 	profileID string
 	tenantID  string
 	operators []string
+	onAgent   func(string)
 	log       *slog.Logger
 	backoff   time.Duration
 }
@@ -76,6 +80,7 @@ func New(opts Options) (*Bridge, error) {
 		profileID: opts.ProfileID,
 		tenantID:  opts.TenantID,
 		operators: append([]string(nil), opts.OperatorIDs...),
+		onAgent:   opts.OnAgentRegistered,
 		log:       logger,
 		backoff:   defaultBackoff,
 	}, nil
@@ -126,6 +131,9 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 			return fmt.Errorf("bind conversation: %w", err)
 		}
 		b.log.Info("agent launched", "conversation", key, "agent_id", agent.ID)
+		if b.onAgent != nil {
+			b.onAgent(agent.ID)
+		}
 		return nil
 	}
 
