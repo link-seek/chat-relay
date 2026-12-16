@@ -1,0 +1,126 @@
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/link-seek/chat-relay/internal/chat"
+)
+
+const (
+	maxOutboxAttempts = 5
+	outboxBaseBackoff = 5 * time.Second
+	outboxMaxBackoff  = 5 * time.Minute
+)
+
+// outboxMessage is the payload stored for a pending chat send.
+type outboxMessage struct {
+	ChatID string `json:"chat_id"`
+	Text   string `json:"text"`
+	UUID   string `json:"uuid"`
+}
+
+// Reply queues agent output for delivery. Queuing decouples "the model produced text"
+// from "the chat platform accepted it", so a crash between the two does not lose it.
+func (b *Bridge) Reply(ctx context.Context, agentID, text, uuid string) error {
+	if text == "" {
+		return nil
+	}
+	key, ok, err := b.store.ConversationFor(ctx, agentID)
+	if err != nil {
+		return fmt.Errorf("lookup conversation: %w", err)
+	}
+	if !ok {
+		return fmt.Errorf("no conversation bound to agent %s", agentID)
+	}
+	chatID, ok := chat.ChatIDFromKey(key)
+	if !ok {
+		return fmt.Errorf("unparsable conversation key %q", key)
+	}
+	payload, err := json.Marshal(outboxMessage{ChatID: chatID, Text: text, UUID: uuid})
+	if err != nil {
+		return fmt.Errorf("encode outbox payload: %w", err)
+	}
+	if _, err := b.store.Enqueue(ctx, key, string(payload)); err != nil {
+		return err
+	}
+	return nil
+}
+
+// RunOutbox drains pending sends until the context ends.
+func (b *Bridge) RunOutbox(ctx context.Context) error {
+	interval := b.outboxInterval
+	if interval <= 0 {
+		interval = time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if _, err := b.FlushOutbox(ctx); err != nil && ctx.Err() == nil {
+			b.log.Warn("outbox flush failed", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+// FlushOutbox sends everything due and reports how many messages went out.
+func (b *Bridge) FlushOutbox(ctx context.Context) (int, error) {
+	items, err := b.store.DueOutbox(ctx, b.now(), 20)
+	if err != nil {
+		return 0, err
+	}
+	sent := 0
+	var firstErr error
+	for _, item := range items {
+		var message outboxMessage
+		if err := json.Unmarshal([]byte(item.Payload), &message); err != nil {
+			// A malformed row can never succeed; retire it instead of retrying forever.
+			if err := b.store.MarkFailed(ctx, item.ID, item.Attempts+1, "undecodable payload"); err != nil && firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if _, err := b.sender.SendText(ctx, message.ChatID, message.Text, message.UUID); err != nil {
+			attempts := item.Attempts + 1
+			if attempts >= maxOutboxAttempts {
+				if err := b.store.MarkFailed(ctx, item.ID, attempts, err.Error()); err != nil && firstErr == nil {
+					firstErr = err
+				}
+				b.log.Error("outbox message dropped", "conversation", item.Conversation, "attempts", attempts, "error", err)
+				continue
+			}
+			if err := b.store.MarkRetry(ctx, item.ID, attempts, b.now().Add(outboxBackoff(attempts)), err.Error()); err != nil && firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if err := b.store.MarkSent(ctx, item.ID); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		sent++
+	}
+	return sent, firstErr
+}
+
+// outboxBackoff grows exponentially and caps, so a platform outage does not turn into
+// a hot retry loop.
+func outboxBackoff(attempts int) time.Duration {
+	if attempts <= 1 {
+		return outboxBaseBackoff
+	}
+	delay := outboxBaseBackoff
+	for i := 1; i < attempts; i++ {
+		delay *= 2
+		if delay >= outboxMaxBackoff {
+			return outboxMaxBackoff
+		}
+	}
+	return delay
+}
+

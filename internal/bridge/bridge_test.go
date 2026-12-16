@@ -281,9 +281,11 @@ func TestReplyRoutesToBoundChat(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	// Agent id is derived from the launch key in the fake.
-	err := b.Reply(ctx, "agt_launch:chat:oc-1:thread:om-1:evt-1", "done", "uuid-1")
-	if err != nil {
+	if err := b.Reply(ctx, "agt_launch:chat:oc-1:thread:om-1:evt-1", "done", "uuid-1"); err != nil {
 		t.Fatalf("reply: %v", err)
+	}
+	if _, err := b.FlushOutbox(ctx); err != nil {
+		t.Fatalf("flush: %v", err)
 	}
 	chats, sent := sender.Sent()
 	if len(sent) != 1 || sent[0] != "done" || chats[0] != "oc-1" {

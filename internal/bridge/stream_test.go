@@ -81,6 +81,22 @@ func (f *fakeStreamer) OpenStream(_ context.Context, _ string, last int64) (upst
 	return &scriptedReader{frames: filtered}, nil
 }
 
+func waitForOutbox(t *testing.T, b *Bridge, want int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		due, err := b.store.DueOutbox(context.Background(), b.now(), 10)
+		if err != nil {
+			t.Fatalf("due outbox: %v", err)
+		}
+		if len(due) >= want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("outbox never received %d item(s)", want)
+}
+
 func replies(t *testing.T, sender *fakeSender) []string {
 	t.Helper()
 	_, sent := sender.Sent()
@@ -118,13 +134,12 @@ func TestRunStreamRepliesAndAdvancesCursor(t *testing.T) {
 		close(done)
 	}()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for len(replies(t, sender)) == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitForOutbox(t, b, 1)
 	cancel()
 	<-done
-
+	if _, err := b.FlushOutbox(context.Background()); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
 	sent := replies(t, sender)
 	if len(sent) != 1 || !strings.Contains(sent[0], "answer one") {
 		t.Fatalf("sent = %#v", sent)
@@ -160,12 +175,12 @@ func TestRunStreamReconnectsAndResumes(t *testing.T) {
 		close(done)
 	}()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for len(replies(t, sender)) == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitForOutbox(t, b, 1)
 	cancel()
 	<-done
+	if _, err := b.FlushOutbox(context.Background()); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
 
 	if opens := streamer.Opens(); opens < 2 {
 		t.Fatalf("opens = %d, want at least 2 (one failure + one success)", opens)

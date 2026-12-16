@@ -56,6 +56,8 @@ type Bridge struct {
 	tenantID  string
 	operators []string
 	onAgent   func(string)
+	outboxInterval time.Duration
+	now            func() time.Time
 	log       *slog.Logger
 	backoff   time.Duration
 }
@@ -82,6 +84,8 @@ func New(opts Options) (*Bridge, error) {
 		operators: append([]string(nil), opts.OperatorIDs...),
 		onAgent:   opts.OnAgentRegistered,
 		log:       logger,
+		outboxInterval: time.Second,
+		now:            time.Now,
 		backoff:   defaultBackoff,
 	}, nil
 }
@@ -143,28 +147,6 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 			return fmt.Errorf("send input: %w", err)
 		}
 		b.log.Debug("input already accepted", "event_id", msg.EventID, "agent_id", agentID)
-	}
-	return nil
-}
-
-// Reply sends agent output to the conversation that owns the agent.
-func (b *Bridge) Reply(ctx context.Context, agentID, text, uuid string) error {
-	if text == "" {
-		return nil
-	}
-	key, ok, err := b.store.ConversationFor(ctx, agentID)
-	if err != nil {
-		return fmt.Errorf("lookup conversation: %w", err)
-	}
-	if !ok {
-		return fmt.Errorf("no conversation bound to agent %s", agentID)
-	}
-	chatID, ok := chat.ChatIDFromKey(key)
-	if !ok {
-		return fmt.Errorf("unparsable conversation key %q", key)
-	}
-	if _, err := b.sender.SendText(ctx, chatID, text, uuid); err != nil {
-		return fmt.Errorf("send reply: %w", err)
 	}
 	return nil
 }
