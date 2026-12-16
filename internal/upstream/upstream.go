@@ -251,6 +251,21 @@ type Stream struct {
 	reader *bufio.Reader
 }
 
+// FrameReader is the pull side of an event stream; the bridge consumes it.
+type FrameReader interface {
+	Next() (Frame, error)
+	Close() error
+}
+
+// OpenStream opens the agent stream, resuming after lastSequence when non-zero.
+func (c *Client) OpenStream(ctx context.Context, agentID string, lastSequence int64) (FrameReader, error) {
+	stream, err := c.Stream(ctx, agentID, lastSequence)
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
+}
+
 // Stream opens the agent timeline stream, resuming after lastSequence when non-zero.
 func (c *Client) Stream(ctx context.Context, agentID string, lastSequence int64) (*Stream, error) {
 	path := c.base + "/agents/" + url.PathEscape(agentID) + "/events/stream?stream_deltas=true"

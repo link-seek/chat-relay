@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/link-seek/chat-relay/internal/chat"
 	"github.com/link-seek/chat-relay/internal/store"
@@ -30,6 +31,7 @@ type Options struct {
 	Store     *store.Store
 	Agents    AgentClient
 	Sender    Sender
+	Streamer  Streamer
 	ProfileID string
 	// TenantID is recorded as the actor's provider tenant on every inbound message.
 	TenantID string
@@ -41,9 +43,11 @@ type Bridge struct {
 	store     *store.Store
 	agents    AgentClient
 	sender    Sender
+	streamer  Streamer
 	profileID string
 	tenantID  string
 	log       *slog.Logger
+	backoff   time.Duration
 }
 
 // New validates the wiring and returns a bridge.
@@ -62,9 +66,11 @@ func New(opts Options) (*Bridge, error) {
 		store:     opts.Store,
 		agents:    opts.Agents,
 		sender:    opts.Sender,
+		streamer:  opts.Streamer,
 		profileID: opts.ProfileID,
 		tenantID:  opts.TenantID,
 		log:       logger,
+		backoff:   defaultBackoff,
 	}, nil
 }
 

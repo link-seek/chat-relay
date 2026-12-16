@@ -1,0 +1,194 @@
+package bridge
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/link-seek/chat-relay/internal/upstream"
+)
+
+// scriptedReader replays frames, then returns io.EOF.
+type scriptedReader struct {
+	frames []upstream.Frame
+	index  int
+	closed bool
+}
+
+func (r *scriptedReader) Next() (upstream.Frame, error) {
+	if r.index >= len(r.frames) {
+		return upstream.Frame{}, io.EOF
+	}
+	frame := r.frames[r.index]
+	r.index++
+	return frame, nil
+}
+
+func (r *scriptedReader) Close() error {
+	r.closed = true
+	return nil
+}
+
+// fakeStreamer fails the first N opens, then serves scripted frames per open call.
+type fakeStreamer struct {
+	mu       sync.Mutex
+	failures int
+	lastSeq  []int64
+	script   [][]upstream.Frame
+	opens    int
+}
+
+func (f *fakeStreamer) Opens() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.opens
+}
+
+func (f *fakeStreamer) OpenStream(_ context.Context, _ string, last int64) (upstream.FrameReader, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastSeq = append(f.lastSeq, last)
+	f.opens++
+	if f.failures > 0 {
+		f.failures--
+		return nil, errors.New("stream unavailable")
+	}
+	idx := f.opens - 1
+	frames := []upstream.Frame(nil)
+	if idx < len(f.script) {
+		frames = f.script[idx]
+	} else if len(f.script) > 0 {
+		frames = f.script[len(f.script)-1]
+	}
+	// A real stream never replays events at or before the resume cursor; the fake
+	// mirrors that so a reconnect cannot produce duplicate replies.
+	filtered := make([]upstream.Frame, 0, len(frames))
+	for _, frame := range frames {
+		if frame.ID == "" {
+			continue
+		}
+		seq, err := strconv.ParseInt(frame.ID, 10, 64)
+		if err != nil || seq <= last {
+			continue
+		}
+		filtered = append(filtered, frame)
+	}
+	return &scriptedReader{frames: filtered}, nil
+}
+
+func replies(t *testing.T, sender *fakeSender) []string {
+	t.Helper()
+	_, sent := sender.Sent()
+	return sent
+}
+
+func newStreamBridge(t *testing.T, streamer Streamer, backoff time.Duration) (*Bridge, *fakeSender) {
+	t.Helper()
+	b, _, sender, _ := newTestBridge(t)
+	b.streamer = streamer
+	b.backoff = backoff
+	return b, sender
+}
+
+func TestRunStreamRepliesAndAdvancesCursor(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	streamer := &fakeStreamer{script: [][]upstream.Frame{{
+		{Event: "model_output_delta", Data: `{"event":{"kind":"text_delta","delta":"par"}}`},
+		{Event: "model_output", ID: "7", Data: `{"sequence":7,"event_kind":"model_output","content_blocks":[{"type":"text","text":"answer one"}]}`},
+		{Event: "model_output", ID: "8", Data: `{"sequence":8,"event_kind":"model_output","content_blocks":[{"type":"text","text":""}]}`},
+	}}}
+	b, sender := newStreamBridge(t, streamer, 10*time.Millisecond)
+
+	// Seed one binding so Reply can route.
+	if err := b.HandleMessage(ctx, groupMessage("evt-1", "om-1")); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	agentID := "agt_launch:chat:oc-1:thread:om-1:evt-1"
+
+	done := make(chan struct{})
+	go func() {
+		_ = b.RunStream(ctx, agentID)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for len(replies(t, sender)) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	sent := replies(t, sender)
+	if len(sent) != 1 || !strings.Contains(sent[0], "answer one") {
+		t.Fatalf("sent = %#v", sent)
+	}
+	seq, err := b.store.Cursor(context.Background(), agentID)
+	if err != nil {
+		t.Fatalf("cursor: %v", err)
+	}
+	if seq != 8 {
+		t.Fatalf("cursor = %d, want 8", seq)
+	}
+}
+
+func TestRunStreamReconnectsAndResumes(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	streamer := &fakeStreamer{
+		failures: 1,
+		script: [][]upstream.Frame{{
+			{Event: "model_output", ID: "3", Data: `{"sequence":3,"event_kind":"model_output","content_blocks":[{"type":"text","text":"after reconnect"}]}`},
+		}},
+	}
+	b, sender := newStreamBridge(t, streamer, 5*time.Millisecond)
+	if err := b.HandleMessage(ctx, groupMessage("evt-1", "om-1")); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	agentID := "agt_launch:chat:oc-1:thread:om-1:evt-1"
+
+	done := make(chan struct{})
+	go func() {
+		_ = b.RunStream(ctx, agentID)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for len(replies(t, sender)) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	if opens := streamer.Opens(); opens < 2 {
+		t.Fatalf("opens = %d, want at least 2 (one failure + one success)", opens)
+	}
+	sent := replies(t, sender)
+	if len(sent) != 1 || sent[0] != "after reconnect" {
+		t.Fatalf("sent = %#v", sent)
+	}
+}
+
+func TestRunStreamWithoutStreamerFails(t *testing.T) {
+	b, _, _, _ := newTestBridge(t)
+	if err := b.RunStream(context.Background(), "agt_x"); err == nil {
+		t.Fatal("expected error without a streamer")
+	}
+}
+
+func TestNextBackoffCaps(t *testing.T) {
+	got := nextBackoff(30 * time.Second)
+	if got != maxBackoff {
+		t.Fatalf("backoff = %v, want %v", got, maxBackoff)
+	}
+	if nextBackoff(0) != defaultBackoff {
+		t.Fatalf("zero backoff not defaulted")
+	}
+}
