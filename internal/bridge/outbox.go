@@ -2,9 +2,11 @@ package bridge
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/link-seek/chat-relay/internal/chat"
@@ -44,14 +46,34 @@ func (b *Bridge) Reply(ctx context.Context, agentID, text, uuid string) error {
 	if !ok {
 		return fmt.Errorf("unparsable conversation key %q", key)
 	}
-	payload, err := json.Marshal(outboxMessage{ChatID: chatID, Text: text, UUID: uuid})
-	if err != nil {
-		return fmt.Errorf("encode outbox payload: %w", err)
+	chunks := chat.SplitText(text, chat.MaxTextBytes)
+	if len(chunks) == 0 {
+		return nil
 	}
-	if _, err := b.store.Enqueue(ctx, key, string(payload)); err != nil {
-		return err
+	for i, chunk := range chunks {
+		payload, err := json.Marshal(outboxMessage{ChatID: chatID, Text: chunk, UUID: textChunkUUID(uuid, i)})
+		if err != nil {
+			return fmt.Errorf("encode outbox payload: %w", err)
+		}
+		if _, err := b.store.Enqueue(ctx, key, string(payload)); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// textChunkUUID keeps the first chunk's idempotency key and derives short, stable keys
+// for subsequent chunks so each chunk deduplicates independently.
+func textChunkUUID(base string, index int) string {
+	if index == 0 {
+		return base
+	}
+	suffix := ":" + strconv.Itoa(index)
+	if len(base)+len(suffix) <= 50 {
+		return base + suffix
+	}
+	sum := sha256.Sum256([]byte(base))
+	return "p" + fmt.Sprintf("%x", sum[:12]) + suffix
 }
 
 // ReplyArtifact queues an agent-produced artifact for delivery as a chat file. The
