@@ -3,6 +3,11 @@ name: gofmt
 # One-off formatter: runs gofmt over the tree and opens a PR with the result.
 on:
   workflow_dispatch:
+    inputs:
+      branch:
+        description: "branch to format and push back (empty = main -> PR)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -14,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ inputs.branch || 'main' }}
 
       - uses: actions/setup-go@v5
         with:
@@ -35,9 +40,15 @@ jobs:
             echo "already formatted"
             exit 0
           fi
-          branch="ci/gofmt-${GITHUB_RUN_ID}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "${{ inputs.branch }}" ]; then
+            git add -A
+            git commit -m "style: gofmt the branch"
+            git push origin "HEAD:${{ inputs.branch }}"
+            exit 0
+          fi
+          branch="ci/gofmt-${GITHUB_RUN_ID}"
           git checkout -b "$branch"
           git add -A
           git commit -m "style: gofmt the tree"
