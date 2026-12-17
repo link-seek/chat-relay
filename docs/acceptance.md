@@ -48,11 +48,11 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 
 | ID | Claim | How | Evidence | State |
 | -- | ----- | --- | -------- | ----- |
-| L3.1 | Multiple profiles produce a selection card, launch waits for the choice | T + E | launch happens after selection | pending |
-| L3.2 | Selection expires and a late click is rejected | T | expiry timestamp checked | pending |
+| L3.1 | Multiple profiles produce a selection card, launch waits for the choice | `bridge.TestProfileSelectionCardThenLaunch` | launch happens after selection | **T done**, E pending |
+| L3.2 | Selection expires and a late click is rejected | `bridge.TestProfileSelectionExpires` | `ErrSelectionExpired`, no launch | **done** |
 | L3.3 | Agent artifacts are sent as file messages | T + E | file key + message id | pending |
 | L3.4 | User-sent files and images reach the agent | T + E | upload + input blocks | pending |
-| L3.5 | Subagent interactions are routed to the parent conversation | T | reconcile includes subagent scope | pending |
+| L3.5 | Subagent interactions are routed to the parent conversation | `bridge.TestReconcileUsesInteractionAgentForSubagentCard` | card carries the subagent's own `agent_id` | **T done**, E pending |
 
 ## L4 — reliability
 
@@ -142,3 +142,9 @@ GET …/chat-relay-manifests/manifests/sha256:02e74bca…: MANIFEST_UNKNOWN: Not
 Root cause: the artifact workflow only pushed the moving `latest` tag; once a newer build replaced it, the old manifest was garbage-collected, so a digest pin (the documented rollback mechanism) pointed at nothing. The app repo now also pushes `sha-<commit>` per build, keeping the manifest referenced. The live pin was restored to `3933f004` and the OCIRepository reports `stored artifact` again.
 
 Consequence for the runbook: roll back to a **tagged** artifact digest, never to an untagged historical one.
+
+
+## Multi-profile selection + subagent routing (2026-12-17, unit only)
+
+- `UPSTREAM_PROFILES=name=id,...`: >1 entry turns the first message of an unknown conversation into a selection card (1h TTL, pending launch row). Choice launches with the selected profile and binds; expired/stranger/unknown choices are rejected.
+- `OpenInteractions` now asks for `include_subagents=true` and the card carries the interaction's own agent id, so a subagent's approval resolves against the subagent while the message stays in the parent chat.
