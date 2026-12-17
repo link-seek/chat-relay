@@ -22,8 +22,8 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 
 | ID | Claim | How | Evidence | State |
 | -- | ----- | --- | -------- | ----- |
-| L1.1 | Mention in a group launches exactly one agent | `bridge.TestFirstMentionLaunchesAndSecondInputs` + E | agent id bound to key | **T done**, E pending |
-| L1.2 | Second message in the same thread feeds the same agent | same test (launch count stays 1, input key asserted) | input idempotency key | **done** |
+| L1.1 | Mention in a group launches exactly one agent | `bridge.TestFirstMentionLaunchesAndSecondInputs` **+ live run**: user message `om_x100b7d03ba9604b4b1d0a36ba7e6f12` → agent `agt_bcdv3rpa65gsbfw7uk2nfaogke` | agent id bound to key | **done (T + live)** |
+| L1.2 | Second message in the same thread feeds the same agent | `bridge.TestFirstMentionLaunchesAndSecondInputs` | input idempotency key | **done (test)** |
 | L1.3 | A different thread in the same group gets its own agent | `TestDifferentThreadsGetDifferentAgents` | two distinct bindings | **done** |
 | L1.4 | Direct message starts and continues one agent | `TestDirectMessageStartsWithoutMention` | binding `dm:` | **T done**, E pending |
 | L1.5 | Duplicate delivery of the same event is a no-op | `TestDuplicateEventIsNoOp` + `store.TestMarkEventIsIdempotent` | single row | **done** |
@@ -94,3 +94,17 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 
 Sign-off: a row moves to done only with the evidence column filled in the same PR or the
 release record.
+
+
+## Live run evidence (2026-12-17)
+
+| Time (UTC) | What | Evidence |
+| 03:12:09 | first user message in the test group | `om_x100b7d017e5160a4b14ddb8243a94cb`, reply at 03:12:32 |
+| 06:26:16 | user message carrying a real mention | `om_x100b7d03ba9604b4b1d0a36ba7e6f12`, `sender_type=user` |
+| 06:26:17 | bridge launched the agent | pod log `agent launched … agent_id=agt_bcdv3rpa65gsbfw7uk2nfaogke` |
+| 06:26:25 | agent output pushed back to the chat | group message from the bot (`sender_type=app`) |
+| 06:20:54 | machine pool exhausted on the first attempt | pod log `409 state_transition_conflict: machine pool capacity exceeded`; freed by archiving a test agent |
+
+That transcript proves the long connection receives, a mention launches an agent, and SSE output is delivered back
+to the originating chat in the real tenant. Content quality depends on the upstream profile (the current one is a
+leftover test profile instructing `WEB_AGENT_OK`), which is a configuration item, not a relay defect.
