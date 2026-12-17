@@ -82,7 +82,7 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | L6.1b | Shipped image is distroless, shell-less and non-root, and its binary fails closed on missing configuration | CI job `image` | `no shell in image`, `image user: nonroot:nonroot`, expected config error | **done** |
 | L6.2 | Image and manifest are shipped in one commit, digest pinned | image digest `sha256:a4a2efd8…` pinned in `deploy/kustomization.yaml`; manifests published as an Flux OCI artifact | digest + artifact digest | **done** |
 | L6.3 | Deployment reaches Ready and stays up 24h without intervention | M | uptime + restart count | pending |
-| L6.4 | Rollback by digest succeeds and the probe turns green | M | digest swap + probe | pending |
+| L6.4 | Rollback by digest succeeds and the probe turns green | Drill attempted: pinning the previous digest failed with `MANIFEST_UNKNOWN` because only the moving `latest` tag was pushed and untagged manifests are GC'd. Fixed by pushing an immutable `sha-<commit>` tag per build; re-drill pending | digest swap + probe | **partial (blocked by retention, now fixed)** |
 
 ## Real-tenant acceptance (human)
 
@@ -129,3 +129,16 @@ This is the fix for the defect found earlier: a plain group previously keyed by 
 | agent continued | timeline: `tool_result` for `run_command`, `model_output` with the hostname |
 | deny card sent | `om_x100b7d0ec840c8acb181bf38dff1cb7` |
 | deny clicked | answers `option_indices [1]`; agent saw `tool_result` denied and switched to a safer command |
+
+
+## Rollback drill finding (2026-12-17 ~10:00 UTC)
+
+Attempting to pin the previous manifest artifact surfaced:
+
+```
+GET …/chat-relay-manifests/manifests/sha256:02e74bca…: MANIFEST_UNKNOWN: Not Found
+```
+
+Root cause: the artifact workflow only pushed the moving `latest` tag; once a newer build replaced it, the old manifest was garbage-collected, so a digest pin (the documented rollback mechanism) pointed at nothing. The app repo now also pushes `sha-<commit>` per build, keeping the manifest referenced. The live pin was restored to `3933f004` and the OCIRepository reports `stored artifact` again.
+
+Consequence for the runbook: roll back to a **tagged** artifact digest, never to an untagged historical one.
