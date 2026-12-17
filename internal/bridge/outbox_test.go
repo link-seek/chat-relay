@@ -219,3 +219,49 @@ func TestReplySplitsLongTextIntoBoundedChunks(t *testing.T) {
 		t.Fatalf("reassembled long output differs (got %d bytes, want %d)", len(got), len(long))
 	}
 }
+
+func TestBotRemovedChatErrorDoesNotStopLaterSends(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "relay.db"))
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	sender := &flakySender{
+		inner:    &fakeSender{},
+		failures: 1,
+		err:      &chat.Error{Status: 400, Code: 230002, Msg: "bot is not in the chat"},
+	}
+	b, err := New(Options{Store: st, Agents: &fakeAgents{}, Sender: sender, ProfileID: "p", TenantID: "t", Logger: testLogger()})
+	if err != nil {
+		t.Fatalf("bridge: %v", err)
+	}
+	clock := time.Now()
+	b.now = func() time.Time { return clock }
+	if err := st.Bind(ctx, "dm:oc-1", "agt_1", "p"); err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+
+	if err := b.Reply(ctx, "agt_1", "first", "uuid-1"); err != nil {
+		t.Fatalf("reply 1: %v", err)
+	}
+	if _, err := b.FlushOutbox(ctx); err != nil {
+		t.Fatalf("flush failure path: %v", err)
+	}
+	if _, texts := sender.Sent(); len(texts) != 0 {
+		t.Fatalf("failed send delivered: %#v", texts)
+	}
+
+	clock = clock.Add(outboxBaseBackoff + time.Second)
+	if err := b.Reply(ctx, "agt_1", "later", "uuid-2"); err != nil {
+		t.Fatalf("reply 2: %v", err)
+	}
+	if _, err := b.FlushOutbox(ctx); err != nil {
+		t.Fatalf("flush after recovery: %v", err)
+	}
+	_, texts := sender.Sent()
+	if len(texts) != 2 || texts[0] != "first" || texts[1] != "later" {
+		t.Fatalf("texts after bot-removed error = %#v", texts)
+	}
+}

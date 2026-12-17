@@ -186,6 +186,17 @@ func TestStreamArtifactRepliesWithFile(t *testing.T) {
 		close(done)
 	}()
 	waitForOutbox(t, b, 2)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		seq, err := b.store.Cursor(context.Background(), agentID)
+		if err != nil {
+			t.Fatalf("cursor: %v", err)
+		}
+		if seq >= 5 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	cancel()
 	<-done
 	if _, err := b.FlushOutbox(context.Background()); err != nil {

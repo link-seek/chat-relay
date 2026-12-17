@@ -30,6 +30,7 @@ type fakeAgents struct {
 	openErr         error
 	resolves        []string
 	resolvedAnswers []upstream.Answer
+	resolveActors   []upstream.Actor
 	resolveErr      error
 	artifacts       map[string]upstream.ArtifactFile
 	artifactErr     error
@@ -65,11 +66,12 @@ func (f *fakeAgents) AllInteractions(_ context.Context, _ string) ([]upstream.In
 	return f.interactions, nil
 }
 
-func (f *fakeAgents) Resolve(_ context.Context, _, interactionID string, answers []upstream.Answer, _ upstream.Actor) (upstream.Interaction, error) {
+func (f *fakeAgents) Resolve(_ context.Context, _, interactionID string, answers []upstream.Answer, actor upstream.Actor) (upstream.Interaction, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.resolves = append(f.resolves, interactionID)
 	f.resolvedAnswers = append(f.resolvedAnswers, answers...)
+	f.resolveActors = append(f.resolveActors, actor)
 	if f.resolveErr != nil {
 		return upstream.Interaction{}, f.resolveErr
 	}

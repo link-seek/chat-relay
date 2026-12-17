@@ -246,3 +246,35 @@ func TestCanceledInteractionClosesCardReadOnly(t *testing.T) {
 		t.Fatalf("cached state = %#v,%v,%v", rec, ok, err)
 	}
 }
+
+func TestCardActionRecordsOperatorAsActor(t *testing.T) {
+	ctx := context.Background()
+	b, agents, _, _ := newOperatorBridge(t)
+	if err := b.HandleMessage(ctx, groupMessage("evt-1", "om-1")); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	agentID := permissionInteraction("int-1").AgentID
+	agents.interactions = []upstream.Interaction{permissionInteraction("int-1")}
+	if err := b.ReconcileInteractions(ctx, agentID); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	action := chat.CardAction{
+		EventID:    "card-actor",
+		OperatorID: "ou_operator",
+		Value: map[string]string{
+			"interaction_id": "int-1",
+			"agent_id":       agentID,
+			"option":         "0",
+		},
+	}
+	if err := b.HandleCardAction(ctx, action); err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if len(agents.resolveActors) != 1 {
+		t.Fatalf("actors = %#v", agents.resolveActors)
+	}
+	actor := agents.resolveActors[0]
+	if actor.TenantID != "chat-tenant" || actor.UserID != "ou_operator" {
+		t.Fatalf("actor = %#v, want tenant chat-tenant and clicking operator", actor)
+	}
+}

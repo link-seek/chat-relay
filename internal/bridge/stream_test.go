@@ -220,3 +220,47 @@ func TestNextBackoffCaps(t *testing.T) {
 		t.Fatalf("zero backoff not defaulted")
 	}
 }
+
+func TestEmptyErrorAndDeltaFramesDoNotQueueOutbox(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	streamer := &fakeStreamer{script: [][]upstream.Frame{{
+		{Event: "model_output_delta", Data: `{"event":{"kind":"text_delta","delta":"partial"}}`},
+		{Event: "error", ID: "1", Data: `{"code":"service_unavailable","error":"upstream hiccup"}`},
+		{Event: "model_output", ID: "2", Data: `{"sequence":2,"event_kind":"model_output","content_blocks":[{"type":"even_empty","text":""},{"type":"reasoning","text":"internal"}]}`},
+		{Event: "model_output", ID: "3", Data: `{"sequence":3,"event_kind":"model_output","content_blocks":[{"type":"text","text":"only real answer"}]}`},
+	}}}
+	b, sender := newStreamBridge(t, streamer, 10*time.Millisecond)
+	if err := b.HandleMessage(ctx, groupMessage("evt-quiet", "om-1")); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	agentID := "agt_launch:chat:oc-1:evt-quiet"
+
+	done := make(chan struct{})
+	go func() {
+		_ = b.RunStream(ctx, agentID)
+		close(done)
+	}()
+	waitForOutbox(t, b, 1)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		seq, err := b.store.Cursor(context.Background(), agentID)
+		if err != nil {
+			t.Fatalf("cursor: %v", err)
+		}
+		if seq >= 3 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if _, err := b.FlushOutbox(context.Background()); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	sent := replies(t, sender)
+	if len(sent) != 1 || sent[0] != "only real answer" {
+		t.Fatalf("sent = %#v, want only the real text block", sent)
+	}
+}
