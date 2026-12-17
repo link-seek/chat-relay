@@ -133,4 +133,3 @@ func outboxBackoff(attempts int) time.Duration {
 	}
 	return delay
 }
-

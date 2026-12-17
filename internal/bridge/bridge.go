@@ -43,23 +43,23 @@ type Options struct {
 	// OnAgentRegistered is called with each newly bound agent id, so the caller can
 	// start a stream worker for it.
 	OnAgentRegistered func(agentID string)
-	Logger   *slog.Logger
+	Logger            *slog.Logger
 }
 
 // Bridge routes inbound chat messages to agents.
 type Bridge struct {
-	store     *store.Store
-	agents    AgentClient
-	sender    Sender
-	streamer  Streamer
-	profileID string
-	tenantID  string
-	operators []string
-	onAgent   func(string)
+	store          *store.Store
+	agents         AgentClient
+	sender         Sender
+	streamer       Streamer
+	profileID      string
+	tenantID       string
+	operators      []string
+	onAgent        func(string)
 	outboxInterval time.Duration
 	now            func() time.Time
-	log       *slog.Logger
-	backoff   time.Duration
+	log            *slog.Logger
+	backoff        time.Duration
 }
 
 // New validates the wiring and returns a bridge.
@@ -75,18 +75,18 @@ func New(opts Options) (*Bridge, error) {
 		logger = slog.Default()
 	}
 	return &Bridge{
-		store:     opts.Store,
-		agents:    opts.Agents,
-		sender:    opts.Sender,
-		streamer:  opts.Streamer,
-		profileID: opts.ProfileID,
-		tenantID:  opts.TenantID,
-		operators: append([]string(nil), opts.OperatorIDs...),
-		onAgent:   opts.OnAgentRegistered,
-		log:       logger,
+		store:          opts.Store,
+		agents:         opts.Agents,
+		sender:         opts.Sender,
+		streamer:       opts.Streamer,
+		profileID:      opts.ProfileID,
+		tenantID:       opts.TenantID,
+		operators:      append([]string(nil), opts.OperatorIDs...),
+		onAgent:        opts.OnAgentRegistered,
+		log:            logger,
 		outboxInterval: time.Second,
 		now:            time.Now,
-		backoff:   defaultBackoff,
+		backoff:        defaultBackoff,
 	}, nil
 }
 

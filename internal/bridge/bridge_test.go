@@ -66,10 +66,10 @@ func (f *fakeAgents) SendInput(_ context.Context, _ string, text string, _ upstr
 }
 
 type fakeSender struct {
-	mu    sync.Mutex
-	sent  []string
-	chats []string
-	cards []string
+	mu        sync.Mutex
+	sent      []string
+	chats     []string
+	cards     []string
 	cardChats []string
 }
 
