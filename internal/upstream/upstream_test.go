@@ -303,3 +303,21 @@ func TestEventTextIgnoresReasoningBlocks(t *testing.T) {
 		t.Fatalf("Text() = %q, want only the text block", got)
 	}
 }
+
+func TestAllInteractionsRequestsAllStatesIncludingSubagents(t *testing.T) {
+	var got capture
+	c := capturingServer(t, &got, http.StatusOK, `{"data":[{"id":"int_1","agent_id":"agt_sub","state":"resolved"}]}`)
+	items, err := c.AllInteractions(context.Background(), "agt_1")
+	if err != nil {
+		t.Fatalf("all interactions: %v", err)
+	}
+	if len(items) != 1 || items[0].State != "resolved" || items[0].AgentID != "agt_sub" {
+		t.Fatalf("items = %#v", items)
+	}
+	if got.path != "/orgs/org1/projects/proj1/agents/agt_1/interactions" {
+		t.Fatalf("path = %s", got.path)
+	}
+	if !strings.Contains(got.query, "include_subagents=true") || strings.Contains(got.query, "state=open") {
+		t.Fatalf("query = %q", got.query)
+	}
+}

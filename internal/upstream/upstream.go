@@ -279,6 +279,19 @@ func (c *Client) OpenInteractions(ctx context.Context, agentID string) ([]Intera
 	return out.Data, nil
 }
 
+// AllInteractions lists interactions in any state (open, resolved, canceled). It is
+// used to close stale cards and refresh a card after a first-writer-wins conflict.
+func (c *Client) AllInteractions(ctx context.Context, agentID string) ([]Interaction, error) {
+	var out struct {
+		Data []Interaction `json:"data"`
+	}
+	path := "/agents/" + url.PathEscape(agentID) + "/interactions?include_subagents=true"
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Data, nil
+}
+
 // Resolve answers an interaction. Resolution is first writer wins: a conflicting replay
 // surfaces as a 409 APIError.
 func (c *Client) Resolve(ctx context.Context, agentID, interactionID string, answers []Answer, actor Actor) (Interaction, error) {

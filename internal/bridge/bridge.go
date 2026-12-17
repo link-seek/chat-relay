@@ -20,6 +20,7 @@ type AgentClient interface {
 	Launch(ctx context.Context, req upstream.LaunchRequest) (upstream.Agent, error)
 	SendInput(ctx context.Context, agentID, text string, actor upstream.Actor, idempotencyKey string, files ...upstream.InputFile) error
 	OpenInteractions(ctx context.Context, agentID string) ([]upstream.Interaction, error)
+	AllInteractions(ctx context.Context, agentID string) ([]upstream.Interaction, error)
 	Resolve(ctx context.Context, agentID, interactionID string, answers []upstream.Answer, actor upstream.Actor) (upstream.Interaction, error)
 	DownloadArtifact(ctx context.Context, agentID, artifactID string) (upstream.ArtifactFile, error)
 }
@@ -29,6 +30,7 @@ type Sender interface {
 	SendText(ctx context.Context, chatID, text, uuid string) (string, error)
 	SendCard(ctx context.Context, chatID, cardJSON, uuid string) (string, error)
 	SendFile(ctx context.Context, chatID, filename, contentType string, data []byte, uuid string) (string, error)
+	UpdateCard(ctx context.Context, messageID, cardJSON string) error
 }
 
 // FileDownloader fetches inbound message attachments from the chat platform.
