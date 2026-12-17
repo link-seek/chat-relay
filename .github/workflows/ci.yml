@@ -19,30 +19,52 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version: "1.25"
           cache: false
 
       - name: resolve modules
         run: go mod tidy
 
-      - name: format (advisory)
-        continue-on-error: true
+      - name: format
         run: |
           unformatted="$(gofmt -l .)"
           if [ -n "$unformatted" ]; then
-            echo "not gofmt'd (advisory until the local toolchain exists):"
+            echo "these files are not gofmt'd:"
             echo "$unformatted"
-            gofmt -d . | head -200
+            exit 1
           fi
 
       - name: vet
         run: go vet ./...
 
       # -race needs cgo; this step is the only one that enables it.
-      - name: test
+      - name: test with coverage
         env:
           CGO_ENABLED: "1"
-        run: go test ./... -race -count=1
+        run: go test ./... -race -count=1 -coverprofile=/tmp/cover.out
+
+      - name: coverage floor
+        run: |
+          total="$(go tool cover -func=/tmp/cover.out | tail -1 | awk '{print $3}' | tr -d '%')"
+          echo "total coverage: ${total}%"
+          awk -v c="$total" 'BEGIN { exit (c+0 >= 60) ? 0 : 1 }' || { echo "coverage below 60%" >&2; exit 1; }
+
+      - name: vulnerability scan (advisory)
+        continue-on-error: true
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+      - name: manifests build
+        run: |
+          kubectl kustomize deploy > /tmp/manifests.yaml
+          echo "resources: $(grep -c '^kind:' /tmp/manifests.yaml)"
+
+      - name: manifests schema validation
+        run: |
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz" | tar xz -C /tmp kubeconform
+          # SOPS files carry a top-level `sops:` block that strict schemas reject by design.
+          /tmp/kubeconform -strict -summary -skip Secret -kubernetes-version 1.30.0 /tmp/manifests.yaml
 
       # Everything below proves the shipped binary is static.
       - name: static build
