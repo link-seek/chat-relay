@@ -1,0 +1,84 @@
+# Runbook — chat-relay
+
+Operational notes for the relay: release, rollback, credentials, patrol, and the
+failure modes already seen in production.
+
+## Topology
+
+- Source: `link-seek/chat-relay` (public; code, manifests, image pin).
+- Image: `swr.cn-north-9.myhuaweicloud.com/link-seek/chat-relay@sha256:…` (digest pinned in
+  `deploy/kustomization.yaml`).
+- Manifests: pushed as Flux OCI artifact `…/link-seek/chat-relay-manifests` on every
+  push to `main`, both `:latest` and the immutable `:sha-<commit>` tag.
+- Cluster wiring: `link-seek/k8s-platform` → `clusters/prod/flux/oci-chat-relay.yaml`
+  (OCIRepository pinned by artifact digest) + `apps-chat-relay.yaml` (Kustomization,
+  `path: ./deploy`, `targetNamespace: omnara`, `prune/wait`).
+- Runtime secret: `chat-relay-env` in `omnara` (SOPS ciphertext committed in
+  `deploy/secret.enc.yaml`, decrypted by Flux with `sops-age`).
+
+## Release
+
+1. Merge the code PR into `main` (CI: format, vet, test `-race`, coverage ≥ 60%,
+   advisory vuln scan, static build, image build + distroless checks, kustomize build,
+   kubeconform).
+2. `publish` prints the new image digest. Pin it in `deploy/kustomization.yaml`
+   (`digest: sha256:…`), PR, merge.
+3. `artifact` prints the digest of the `sha-<commit>` tagged manifest artifact.
+4. Open a one-line PR in `k8s-platform` bumping `oci-chat-relay.yaml` to that artifact
+   digest. It passes `policy` and enters the merge queue.
+5. Flux reconciles: pod rolls to the pinned image; `/readyz` must be green.
+
+## Rollback
+
+**Only pin a digest that was pushed with an immutable `sha-<commit>` tag.** Before that
+tag existed, older manifest digests were garbage-collected and returned
+`MANIFEST_UNKNOWN`.
+
+1. Change the digest in `k8s-platform/clusters/prod/flux/oci-chat-relay.yaml` to the
+   previous **sha-tagged** artifact digest (find it in the old `artifact` run log).
+2. Merge (policy + queue). Flux rolls the pod back. The SQLite volume is untouched.
+3. Restore the newer digest the same way.
+
+## Credentials
+
+- All runtime values come from repository secrets, which the `secret-encrypt` workflow
+  reads to produce `deploy/secret.enc.yaml` (SOPS, age recipient from the platform
+  `.sops.yaml`). Plaintext never enters the repository.
+- Rotate: update the repository secret(s), dispatch `secret-encrypt`, merge its PR.
+  The old value is replaced by a new SOPS revision; Flux re-decrypts.
+- Never rotate by hand-editing `secret.enc.yaml`.
+
+## Patrol
+
+Every 30 minutes an automation appends pod phase, restart count and Flux Ready state to
+`/root/chat-relay-patrol.log`; a 24h summary automation reports the result.
+
+Manual check:
+
+```sh
+kubectl -n omnara get pod -l app.kubernetes.io/name=chat-relay
+kubectl -n flux-system get ks prod-app-chat-relay
+kubectl -n omnara logs deploy/chat-relay --tail=50
+```
+
+## Known failure modes (all seen and fixed)
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `CreateContainerConfigError`, kubelet says `runAsNonRoot` and image has non-numeric user `nonroot` | distroless sets the user by name; kubelet cannot verify it | set `runAsUser: 65532` / `runAsGroup: 65532` in the manifest |
+| Kyverno `require-resources` denial | missing CPU limit | declare requests **and** limits for cpu and memory |
+| Pod never schedules / no storage | PVC without explicit `storageClassName` | `storageClassName: longhorn` |
+| `409 state_transition_conflict: machine pool capacity exceeded` | agent launches exhausted the Omnara machine pool | archive idle test agents; avoid one-agent-per-message keying (fixed: plain groups use a chat-level key) |
+| Card shows text only, not clickable | card JSON 1.0 without buttons, or 2.0 without `behaviors` | card JSON 2.0 with `button.behaviors[].type=callback` |
+| Chat receives model reasoning text | `Event.Text()` concatenated all content blocks | deliver only blocks with `type=text` |
+| Callback 409 after another answer | first-writer-wins on interactions | absorbed and treated as resolved |
+| Flux: `MANIFEST_UNKNOWN` for a rollback digest | artifact only pushed `latest` | push immutable `sha-<commit>` tags (done); rollback only to tagged digests |
+| `kustomize build panic: number of previous names …` | fully SOPS-encrypted manifest (apiVersion/kind encrypted too) | encrypt only `data`/`stringData` |
+| `runAsNonRoot` container cannot write SQLite | volume owned by root | pod `fsGroup: 65532` |
+
+## Limits worth knowing
+
+- `machine pool` capacity is finite; every launch consumes a slot until archived.
+- Card selection pending launches expire after 1 hour.
+- Reconciler runs every 5 minutes; stream hints are not trusted as source of truth.
+- Outbox retries cap at 5 attempts / 5 minute backoff.
