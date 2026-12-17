@@ -223,7 +223,7 @@ func (c *Client) OpenInteractions(ctx context.Context, agentID string) ([]Intera
 	var out struct {
 		Data []Interaction `json:"data"`
 	}
-	path := "/agents/" + url.PathEscape(agentID) + "/interactions?state=open"
+	path := "/agents/" + url.PathEscape(agentID) + "/interactions?state=open&include_subagents=true"
 	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &out); err != nil {
 		return nil, err
 	}
