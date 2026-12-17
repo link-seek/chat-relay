@@ -12,14 +12,14 @@ func envFrom(values map[string]string) func(string) string {
 
 func TestLoadComplete(t *testing.T) {
 	cfg, err := load(envFrom(map[string]string{
-		"CHAT_APP_ID":            "app",
-		"CHAT_APP_SECRET":        "secret",
-		"UPSTREAM_BASE_URL":      "https://example.test/api/v1/",
-		"UPSTREAM_ORG_ID":        "org",
-		"UPSTREAM_PROJECT_ID":    "project",
-		"UPSTREAM_API_TOKEN":     "token",
-		"UPSTREAM_PROFILE_ID":    "profile",
-		"RELAY_OPERATOR_IDS":     "u1, u2 ,,u3",
+		"CHAT_APP_ID":              "app",
+		"CHAT_APP_SECRET":          "secret",
+		"UPSTREAM_BASE_URL":        "https://example.test/api/v1/",
+		"UPSTREAM_ORG_ID":          "org",
+		"UPSTREAM_PROJECT_ID":      "project",
+		"UPSTREAM_API_TOKEN":       "token",
+		"UPSTREAM_PROFILE_ID":      "profile",
+		"RELAY_OPERATOR_IDS":       "u1, u2 ,,u3",
 		"RELAY_RECONCILE_INTERVAL": "90s",
 	}))
 	if err != nil {

@@ -47,7 +47,7 @@ func TestBindLookupUnbind(t *testing.T) {
 
 	if err := s.Unbind(ctx, "dm:chat1"); err != nil {
 		t.Fatalf("unbind: %v", err)
-}
+	}
 
 	if _, ok, err := s.AgentFor(ctx, "dm:chat1"); err != nil || ok {
 		t.Fatalf("binding survived unbind: ok=%v err=%v", ok, err)
