@@ -41,7 +41,14 @@ jobs:
             echo "$SK" | docker login "$REG" -u "cn-north-9@${AK}" --password-stdin
           fi
           REV="main@sha1:$(git rev-parse HEAD)"
+          # Two tags on purpose: `latest` for the moving pointer, and an immutable
+          # per-commit tag so the manifest (and therefore a rollback target) is retained.
           flux push artifact "oci://$DEST:latest" \
+            --path=. \
+            --source="$(git config --get remote.origin.url)" \
+            --revision="$REV" \
+            --ignore-paths '.git/**'
+          flux push artifact "oci://$DEST:sha-${GITHUB_SHA::12}" \
             --path=. \
             --source="$(git config --get remote.origin.url)" \
             --revision="$REV" \
