@@ -35,9 +35,9 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 
 | ID | Claim | How | Evidence | State |
 | -- | ----- | --- | -------- | ----- |
-| L2.1 | Permission card renders title, context and Allow/Deny | `TestReconcileSendsCardOncePerInteraction` (card JSON asserted) + E | card payload | **T done**, E pending |
-| L2.2 | Allow resolves with option 0 and the agent continues | `TestCardActionResolvesAndRefusesNonOperator` | resolved state | **T done**, E pending |
-| L2.3 | Deny with a reason forwards the text upstream | `upstream.TestResolveSendsAnswersAndDetectsConflict` | resolve body includes `text` | **done** |
+| L2.1 | Permission card renders title, context and Allow/Deny | `card.TestBuildCardUsesJSON2AndCallbackButtons` **+ live**: card `om_x100b7d0e3d16b4acb171407a92a5845` clicked in Feishu | card payload | **done (T + live)** |
+| L2.2 | Allow resolves with option 0 and the agent continues | `TestCardActionResolvesAndRefusesNonOperator` **+ live**: resolve logged with `operator=ou_9bb4…`; agent ran `hostname` and replied | resolved state | **done (T + live)** |
+| L2.3 | Deny forwards the decision upstream (reason text not collected from the card yet) | `TestCardActionResolvesAndRefusesNonOperator` **+ live**: `option_indices [1]`, agent saw `tool_result denied` | resolved state | **partial (no free-text)** |
 | L2.4 | Question cards render single, multi and free-text forms | buttons render; **free-text input not collected** | card JSON variants | **partial** |
 | L2.5 | Answering in the upstream dashboard first leaves the card read-only | M + T | card refreshed, no overwrite | pending |
 | L2.6 | Canceled interaction closes the card | T | card replaced with canceled state | pending |
@@ -119,3 +119,13 @@ leftover test profile instructing `WEB_AGENT_OK`), which is a configuration item
 | no second launch | pod log shows exactly one `agent launched` |
 
 This is the fix for the defect found earlier: a plain group previously keyed by message id and launched a fresh agent per message (which exhausted the upstream machine pool). Live confirmation: two mentions, one agent.
+
+
+## Live run 3 — approval cards (2026-12-17 09:11–09:19 UTC)
+
+| Step | Evidence |
+| allow card sent | `om_x100b7d0e3d16b4acb171407a92a5845`, log `interaction card sent` |
+| allow clicked | log `interaction resolved from chat … operator=ou_9bb4c8d42868e79251badc3b2f654757`; interaction `resolved`, answers `option_indices [0]` |
+| agent continued | timeline: `tool_result` for `run_command`, `model_output` with the hostname |
+| deny card sent | `om_x100b7d0ec840c8acb181bf38dff1cb7` |
+| deny clicked | answers `option_indices [1]`; agent saw `tool_result` denied and switched to a safer command |
