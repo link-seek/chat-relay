@@ -28,6 +28,24 @@ failure modes already seen in production.
    digest. It passes `policy` and enters the merge queue.
 5. Flux reconciles: pod rolls to the pinned image; `/readyz` must be green.
 
+## Automated pin (O-01)
+
+`scripts/release_pin.py` automates the image/manifest pin cycle when run with a `gh` login
+that can write both repositories:
+
+```sh
+python3 scripts/release_pin.py --dry-run   # print the detected digests and planned PRs
+python3 scripts/release_pin.py --yes       # open/merge app pin PR, wait for artifact, enqueue platform PR
+```
+
+It parses the latest successful `publish` run on `chat-relay` `main`, updates
+`deploy/kustomization.yaml` on a branch, waits for checks and squash-merges, waits for
+`artifact` on the new main commit, parses the immutable `sha-<commit>` manifest digest,
+updates `oci-chat-relay.yaml` in `k8s-platform`, waits for policy checks and enqueues the
+PR in the merge queue. `--image-digest` / `--artifact-digest` allow pinning known digests;
+`--app-only` stops after the app pin. Running it in GitHub Actions across both repos needs
+a token with write access to `k8s-platform` (the default `GITHUB_TOKEN` is app-repo only).
+
 ## Rollback
 
 **Only pin a digest that was pushed with an immutable `sha-<commit>` tag.** Before that
