@@ -85,6 +85,7 @@ func run() error {
 		Store:             st,
 		Agents:            upstreamClient,
 		Sender:            chatAPI,
+		Files:             chatAPI,
 		Streamer:          upstreamClient,
 		ProfileID:         cfg.UpstreamProfileID,
 		Profiles:          profiles,

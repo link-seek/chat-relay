@@ -90,10 +90,19 @@ func (b *Bridge) selectProfile(ctx context.Context, action chat.CardAction) erro
 	if !valid {
 		return fmt.Errorf("unknown profile %s", profileID)
 	}
+	attachments, err := decodeAttachments(pending.Attachments)
+	if err != nil {
+		return err
+	}
+	files, err := b.loadAttachments(ctx, pending.MessageID, attachments)
+	if err != nil {
+		return err
+	}
 	agent, err := b.agents.Launch(ctx, upstream.LaunchRequest{
 		ProfileID:      profileID,
 		Name:           agentName(key),
 		Text:           pending.Text,
+		Files:          files,
 		Actor:          upstream.Actor{TenantID: pending.ActorTenant, UserID: pending.ActorUser},
 		IdempotencyKey: "launch:" + key + ":" + pending.EventID,
 	})

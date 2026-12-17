@@ -10,6 +10,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,17 +28,49 @@ type Actor struct {
 	UserID   string `json:"provider_user_id"`
 }
 
-// TextBlock is the only content block type the relay sends.
-type TextBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+// Block is one content block on an input or an event. Inputs use text and media
+// blocks; events carry text plus media_ref pointers to stored artifacts.
+type Block struct {
+	Type       string `json:"type"`
+	Text       string `json:"text,omitempty"`
+	ArtifactID string `json:"artifact_id,omitempty"`
+	MediaType  string `json:"media_type,omitempty"`
+	Filename   string `json:"filename,omitempty"`
+	Data       string `json:"data,omitempty"`
+}
+
+// TextBlock is kept as the text-only alias used by older call sites and tests.
+type TextBlock = Block
+
+// InputFile is an attachment to send with a message or initial input.
+type InputFile struct {
+	Filename  string
+	MediaType string
+	Data      []byte
+}
+
+// InputBlocks builds the content_blocks array for text and optional attachments.
+func InputBlocks(text string, files []InputFile) []Block {
+	blocks := make([]Block, 0, len(files)+1)
+	if text != "" {
+		blocks = append(blocks, Block{Type: "text", Text: text})
+	}
+	for _, file := range files {
+		blocks = append(blocks, Block{
+			Type:      "media",
+			MediaType: file.MediaType,
+			Filename:  file.Filename,
+			Data:      base64.StdEncoding.EncodeToString(file.Data),
+		})
+	}
+	return blocks
 }
 
 // Event is one timeline entry.
 type Event struct {
-	Sequence int64       `json:"sequence"`
-	Kind     string      `json:"event_kind"`
-	Blocks   []TextBlock `json:"content_blocks"`
+	Sequence int64   `json:"sequence"`
+	Kind     string  `json:"event_kind"`
+	Blocks   []Block `json:"content_blocks"`
 }
 
 // Text concatenates the visible text blocks of an event. Reasoning and tool-call blocks
@@ -51,6 +84,21 @@ func (e Event) Text() string {
 		b.WriteString(blk.Text)
 	}
 	return b.String()
+}
+
+// ArtifactIDs lists the media_ref artifact ids on an event, in order and without
+// duplicates.
+func (e Event) ArtifactIDs() []string {
+	seen := make(map[string]bool)
+	var ids []string
+	for _, block := range e.Blocks {
+		if block.Type != "media_ref" || block.ArtifactID == "" || seen[block.ArtifactID] {
+			continue
+		}
+		seen[block.ArtifactID] = true
+		ids = append(ids, block.ArtifactID)
+	}
+	return ids
 }
 
 // QuestionOption is one selectable answer.
@@ -105,6 +153,7 @@ type LaunchRequest struct {
 	ProfileID      string
 	Name           string
 	Text           string
+	Files          []InputFile
 	Actor          Actor
 	IdempotencyKey string
 }
@@ -168,7 +217,7 @@ func (c *Client) Launch(ctx context.Context, req LaunchRequest) (Agent, error) {
 		"profile": req.ProfileID,
 		"name":    req.Name,
 		"initial_input": map[string]any{
-			"content_blocks": []TextBlock{{Type: "text", Text: req.Text}},
+			"content_blocks": InputBlocks(req.Text, req.Files),
 			"actor":          req.Actor,
 		},
 	}
@@ -188,11 +237,11 @@ func (c *Client) Launch(ctx context.Context, req LaunchRequest) (Agent, error) {
 	return out.Agent, nil
 }
 
-// SendInput posts a message to an existing agent.
+// SendInput posts a message to an existing agent, optionally with file attachments.
 // A 409 means the same idempotency key was already accepted; callers treat it as success.
-func (c *Client) SendInput(ctx context.Context, agentID, text string, actor Actor, idempotencyKey string) error {
+func (c *Client) SendInput(ctx context.Context, agentID, text string, actor Actor, idempotencyKey string, files ...InputFile) error {
 	body := map[string]any{
-		"content_blocks": []TextBlock{{Type: "text", Text: text}},
+		"content_blocks": InputBlocks(text, files),
 		"actor":          actor,
 	}
 	headers := map[string]string{}
@@ -240,6 +289,89 @@ func (c *Client) Resolve(ctx context.Context, agentID, interactionID string, ans
 		return Interaction{}, err
 	}
 	return out, nil
+}
+
+// Artifact is the metadata of a stored media artifact.
+type Artifact struct {
+	ID          string `json:"id"`
+	ContentType string `json:"content_type"`
+	Filename    string `json:"filename"`
+	SizeBytes   int64  `json:"size_bytes"`
+}
+
+// ArtifactFile is a downloaded artifact ready to send to chat.
+type ArtifactFile struct {
+	Filename    string
+	ContentType string
+	Data        []byte
+}
+
+const maxArtifactBytes = maxFileMessageBytes
+
+// maxFileMessageBytes matches the chat platform's per-file limit.
+const maxFileMessageBytes = 30 << 20
+
+// Artifact fetches artifact metadata for an agent.
+func (c *Client) Artifact(ctx context.Context, agentID, artifactID string) (Artifact, error) {
+	var out Artifact
+	path := "/agents/" + url.PathEscape(agentID) + "/artifacts/" + url.PathEscape(artifactID)
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &out); err != nil {
+		return Artifact{}, err
+	}
+	return out, nil
+}
+
+// ArtifactContent downloads artifact bytes, refusing anything above maxBytes.
+func (c *Client) ArtifactContent(ctx context.Context, agentID, artifactID string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = maxArtifactBytes
+	}
+	path := "/agents/" + url.PathEscape(agentID) + "/artifacts/" + url.PathEscape(artifactID) + "/content"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("upstream: build artifact request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("upstream: get artifact content: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, decodeError(resp)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("upstream: read artifact content: %w", err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("upstream: artifact exceeds %d bytes", maxBytes)
+	}
+	return data, nil
+}
+
+// DownloadArtifact resolves an artifact's metadata and bytes in one call.
+func (c *Client) DownloadArtifact(ctx context.Context, agentID, artifactID string) (ArtifactFile, error) {
+	meta, err := c.Artifact(ctx, agentID, artifactID)
+	if err != nil {
+		return ArtifactFile{}, err
+	}
+	if meta.SizeBytes > maxArtifactBytes {
+		return ArtifactFile{}, fmt.Errorf("upstream: artifact is %d bytes (limit %d)", meta.SizeBytes, maxArtifactBytes)
+	}
+	data, err := c.ArtifactContent(ctx, agentID, artifactID, maxArtifactBytes)
+	if err != nil {
+		return ArtifactFile{}, err
+	}
+	filename := meta.Filename
+	if filename == "" {
+		filename = artifactID
+	}
+	contentType := meta.ContentType
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	return ArtifactFile{Filename: filename, ContentType: contentType, Data: data}, nil
 }
 
 // Frame is one server-sent-event frame from the timeline stream.

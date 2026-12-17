@@ -18,15 +18,22 @@ import (
 // AgentClient is the subset of the upstream client the bridge needs.
 type AgentClient interface {
 	Launch(ctx context.Context, req upstream.LaunchRequest) (upstream.Agent, error)
-	SendInput(ctx context.Context, agentID, text string, actor upstream.Actor, idempotencyKey string) error
+	SendInput(ctx context.Context, agentID, text string, actor upstream.Actor, idempotencyKey string, files ...upstream.InputFile) error
 	OpenInteractions(ctx context.Context, agentID string) ([]upstream.Interaction, error)
 	Resolve(ctx context.Context, agentID, interactionID string, answers []upstream.Answer, actor upstream.Actor) (upstream.Interaction, error)
+	DownloadArtifact(ctx context.Context, agentID, artifactID string) (upstream.ArtifactFile, error)
 }
 
 // Sender posts messages back to the chat platform.
 type Sender interface {
 	SendText(ctx context.Context, chatID, text, uuid string) (string, error)
 	SendCard(ctx context.Context, chatID, cardJSON, uuid string) (string, error)
+	SendFile(ctx context.Context, chatID, filename, contentType string, data []byte, uuid string) (string, error)
+}
+
+// FileDownloader fetches inbound message attachments from the chat platform.
+type FileDownloader interface {
+	DownloadMessageResource(ctx context.Context, messageID, fileKey, kind string) (chat.Resource, error)
 }
 
 // ProfileOption is a named profile offered on the selection card.
@@ -46,6 +53,7 @@ type Options struct {
 	Store     *store.Store
 	Agents    AgentClient
 	Sender    Sender
+	Files     FileDownloader
 	Streamer  Streamer
 	ProfileID string
 	// Profiles enables the selection card when it has more than one entry. ProfileID
@@ -66,6 +74,7 @@ type Bridge struct {
 	store          *store.Store
 	agents         AgentClient
 	sender         Sender
+	files          FileDownloader
 	streamer       Streamer
 	profileID      string
 	profiles       []ProfileOption
@@ -94,6 +103,7 @@ func New(opts Options) (*Bridge, error) {
 		store:          opts.Store,
 		agents:         opts.Agents,
 		sender:         opts.Sender,
+		files:          opts.Files,
 		streamer:       opts.Streamer,
 		profileID:      opts.ProfileID,
 		profiles:       append([]ProfileOption(nil), opts.Profiles...),
@@ -116,7 +126,7 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 	if !msg.IsDirect() && !msg.MentionsSomeone() {
 		return nil
 	}
-	if msg.Text == "" {
+	if !msg.HasContent() {
 		return nil
 	}
 
@@ -139,6 +149,10 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 
 	if !bound {
 		if len(b.profiles) > 1 {
+			encodedAttachments, err := encodeAttachments(msg.Attachments)
+			if err != nil {
+				return fmt.Errorf("save pending launch attachments: %w", err)
+			}
 			pending := store.PendingLaunch{
 				Conversation: key,
 				ChatID:       msg.ChatID,
@@ -146,6 +160,8 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 				ActorTenant:  b.tenantID,
 				ActorUser:    msg.SenderID,
 				EventID:      msg.EventID,
+				MessageID:    msg.MessageID,
+				Attachments:  encodedAttachments,
 				ExpiresAt:    b.now().Add(profileChoiceTTL).Unix(),
 			}
 			if err := b.store.SavePendingLaunch(ctx, pending); err != nil {
@@ -165,10 +181,15 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 			b.log.Info("profile selection card sent", "conversation", key)
 			return nil
 		}
+		files, err := b.loadAttachments(ctx, msg.MessageID, msg.Attachments)
+		if err != nil {
+			return err
+		}
 		agent, err := b.agents.Launch(ctx, upstream.LaunchRequest{
 			ProfileID:      b.profileID,
 			Name:           agentName(key),
 			Text:           msg.Text,
+			Files:          files,
 			Actor:          actor,
 			IdempotencyKey: "launch:" + key + ":" + msg.EventID,
 		})
@@ -185,7 +206,11 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 		return nil
 	}
 
-	if err := b.agents.SendInput(ctx, agentID, msg.Text, actor, "input:"+msg.EventID); err != nil {
+	files, err := b.loadAttachments(ctx, msg.MessageID, msg.Attachments)
+	if err != nil {
+		return err
+	}
+	if err := b.agents.SendInput(ctx, agentID, msg.Text, actor, "input:"+msg.EventID, files...); err != nil {
 		// A conflict means this event was already accepted: treat it as delivered.
 		if !upstream.IsStatus(err, 409) {
 			return fmt.Errorf("send input: %w", err)

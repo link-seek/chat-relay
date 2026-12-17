@@ -16,11 +16,15 @@ const (
 	outboxMaxBackoff  = 5 * time.Minute
 )
 
-// outboxMessage is the payload stored for a pending chat send.
+// outboxMessage is the payload stored for a pending chat send. Kind "file" names an
+// upstream artifact to download and post as a file message; empty means text.
 type outboxMessage struct {
-	ChatID string `json:"chat_id"`
-	Text   string `json:"text"`
-	UUID   string `json:"uuid"`
+	ChatID     string `json:"chat_id"`
+	Kind       string `json:"kind,omitempty"`
+	Text       string `json:"text,omitempty"`
+	AgentID    string `json:"agent_id,omitempty"`
+	ArtifactID string `json:"artifact_id,omitempty"`
+	UUID       string `json:"uuid"`
 }
 
 // Reply queues agent output for delivery. Queuing decouples "the model produced text"
@@ -41,6 +45,39 @@ func (b *Bridge) Reply(ctx context.Context, agentID, text, uuid string) error {
 		return fmt.Errorf("unparsable conversation key %q", key)
 	}
 	payload, err := json.Marshal(outboxMessage{ChatID: chatID, Text: text, UUID: uuid})
+	if err != nil {
+		return fmt.Errorf("encode outbox payload: %w", err)
+	}
+	if _, err := b.store.Enqueue(ctx, key, string(payload)); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ReplyArtifact queues an agent-produced artifact for delivery as a chat file. The
+// artifact is fetched when the outbox sends it, so retries see the same immutable bytes.
+func (b *Bridge) ReplyArtifact(ctx context.Context, agentID, artifactID, uuid string) error {
+	if artifactID == "" {
+		return nil
+	}
+	key, ok, err := b.store.ConversationFor(ctx, agentID)
+	if err != nil {
+		return fmt.Errorf("lookup conversation: %w", err)
+	}
+	if !ok {
+		return fmt.Errorf("no conversation bound to agent %s", agentID)
+	}
+	chatID, ok := chat.ChatIDFromKey(key)
+	if !ok {
+		return fmt.Errorf("unparsable conversation key %q", key)
+	}
+	payload, err := json.Marshal(outboxMessage{
+		ChatID:     chatID,
+		Kind:       "file",
+		AgentID:    agentID,
+		ArtifactID: artifactID,
+		UUID:       uuid,
+	})
 	if err != nil {
 		return fmt.Errorf("encode outbox payload: %w", err)
 	}
@@ -87,7 +124,8 @@ func (b *Bridge) FlushOutbox(ctx context.Context) (int, error) {
 			}
 			continue
 		}
-		if _, err := b.sender.SendText(ctx, message.ChatID, message.Text, message.UUID); err != nil {
+		err := b.deliverOutbox(ctx, message)
+		if err != nil {
 			attempts := item.Attempts + 1
 			if attempts >= maxOutboxAttempts {
 				if err := b.store.MarkFailed(ctx, item.ID, attempts, err.Error()); err != nil && firstErr == nil {
@@ -116,6 +154,26 @@ func (b *Bridge) FlushOutbox(ctx context.Context) (int, error) {
 		sent++
 	}
 	return sent, firstErr
+}
+
+// deliverOutbox performs one pending send, fetching artifact bytes for file messages.
+func (b *Bridge) deliverOutbox(ctx context.Context, message outboxMessage) error {
+	if message.Kind == "file" {
+		if message.AgentID == "" || message.ArtifactID == "" {
+			return errors.New("file outbox message missing agent or artifact id")
+		}
+		artifact, err := b.agents.DownloadArtifact(ctx, message.AgentID, message.ArtifactID)
+		if err != nil {
+			return fmt.Errorf("download artifact %s: %w", message.ArtifactID, err)
+		}
+		if len(artifact.Data) == 0 {
+			return fmt.Errorf("artifact %s has no content", message.ArtifactID)
+		}
+		_, err = b.sender.SendFile(ctx, message.ChatID, artifact.Filename, artifact.ContentType, artifact.Data, message.UUID)
+		return err
+	}
+	_, err := b.sender.SendText(ctx, message.ChatID, message.Text, message.UUID)
+	return err
 }
 
 // outboxBackoff grows exponentially and caps, so a platform outage does not turn into

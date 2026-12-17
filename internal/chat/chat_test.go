@@ -76,10 +76,10 @@ func TestConversationKeyDirectAndChatIDFromKey(t *testing.T) {
 	}
 }
 
-func TestParseMessageEventRejectsNonText(t *testing.T) {
-	payload := []byte(`{"header":{"event_id":"e"},"event":{"message":{"message_id":"m","chat_id":"c","chat_type":"group","message_type":"image","content":"{}"}}}`)
+func TestParseMessageEventRejectsUnsupportedType(t *testing.T) {
+	payload := []byte(`{"header":{"event_id":"e"},"event":{"message":{"message_id":"m","chat_id":"c","chat_type":"group","message_type":"audio","content":"{}"}}}`)
 	if _, err := ParseMessageEvent(payload); err == nil {
-		t.Fatal("expected error for non-text message")
+		t.Fatal("expected error for unsupported message type")
 	}
 }
 

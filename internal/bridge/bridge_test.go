@@ -15,18 +15,22 @@ import (
 )
 
 type fakeAgents struct {
-	mu           sync.Mutex
-	launches     []upstream.LaunchRequest
-	inputs       []string
-	inputKeys    []string
-	launchCalls  int
-	inputCalls   int
-	launchErr    error
-	inputErr     error
-	interactions []upstream.Interaction
-	openErr      error
-	resolves     []string
-	resolveErr   error
+	mu            sync.Mutex
+	launches      []upstream.LaunchRequest
+	inputs        []string
+	inputKeys     []string
+	launchCalls   int
+	inputCalls    int
+	launchErr     error
+	inputErr      error
+	inputsFiles   [][]upstream.InputFile
+	interactions  []upstream.Interaction
+	openErr       error
+	resolves      []string
+	resolveErr    error
+	artifacts     map[string]upstream.ArtifactFile
+	artifactErr   error
+	artifactCalls []string
 }
 
 func (f *fakeAgents) Launch(_ context.Context, req upstream.LaunchRequest) (upstream.Agent, error) {
@@ -56,13 +60,28 @@ func (f *fakeAgents) Resolve(_ context.Context, _, interactionID string, answers
 	return upstream.Interaction{ID: interactionID, State: "resolved"}, nil
 }
 
-func (f *fakeAgents) SendInput(_ context.Context, _ string, text string, _ upstream.Actor, key string) error {
+func (f *fakeAgents) SendInput(_ context.Context, _ string, text string, _ upstream.Actor, key string, files ...upstream.InputFile) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.inputCalls++
 	f.inputs = append(f.inputs, text)
 	f.inputKeys = append(f.inputKeys, key)
+	f.inputsFiles = append(f.inputsFiles, append([]upstream.InputFile(nil), files...))
 	return f.inputErr
+}
+
+func (f *fakeAgents) DownloadArtifact(_ context.Context, _, artifactID string) (upstream.ArtifactFile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.artifactCalls = append(f.artifactCalls, artifactID)
+	if f.artifactErr != nil {
+		return upstream.ArtifactFile{}, f.artifactErr
+	}
+	artifact, ok := f.artifacts[artifactID]
+	if !ok {
+		return upstream.ArtifactFile{}, errors.New("artifact not found")
+	}
+	return artifact, nil
 }
 
 type fakeSender struct {
@@ -71,6 +90,15 @@ type fakeSender struct {
 	chats     []string
 	cards     []string
 	cardChats []string
+	files     []sentFile
+}
+
+type sentFile struct {
+	ChatID      string
+	Filename    string
+	ContentType string
+	Data        []byte
+	UUID        string
 }
 
 func (f *fakeSender) Sent() ([]string, []string) {
@@ -99,6 +127,25 @@ func (f *fakeSender) SendText(_ context.Context, chatID, text, _ string) (string
 	f.sent = append(f.sent, text)
 	f.chats = append(f.chats, chatID)
 	return "om-out", nil
+}
+
+func (f *fakeSender) SendFile(_ context.Context, chatID, filename, contentType string, data []byte, uuid string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.files = append(f.files, sentFile{
+		ChatID:      chatID,
+		Filename:    filename,
+		ContentType: contentType,
+		Data:        append([]byte(nil), data...),
+		UUID:        uuid,
+	})
+	return "om-file-out", nil
+}
+
+func (f *fakeSender) Files() []sentFile {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]sentFile(nil), f.files...)
 }
 
 func newTestBridge(t *testing.T) (*Bridge, *fakeAgents, *fakeSender, *store.Store) {
