@@ -103,6 +103,16 @@ CREATE TABLE IF NOT EXISTS outbox (
   next_at      INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS pending_launches (
+  conversation TEXT PRIMARY KEY,
+  chat_id      TEXT NOT NULL,
+  text         TEXT NOT NULL,
+  actor_tenant TEXT NOT NULL,
+  actor_user   TEXT NOT NULL,
+  event_id     TEXT NOT NULL,
+  expires_at   INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS outbox_due ON outbox (state, next_at);
 CREATE INDEX IF NOT EXISTS interactions_open ON interactions (state, agent_id);
 `
@@ -369,4 +379,55 @@ func (s *Store) OpenInteractionsFor(ctx context.Context, agentID string) ([]Inte
 		out = append(out, rec)
 	}
 	return out, rows.Err()
+}
+
+// PendingLaunch is the first message of a conversation waiting for the user to pick a
+// profile before an agent is launched.
+type PendingLaunch struct {
+	Conversation string
+	ChatID       string
+	Text         string
+	ActorTenant  string
+	ActorUser    string
+	EventID      string
+	ExpiresAt    int64
+}
+
+// SavePendingLaunch stores (or replaces) the pending launch for a conversation.
+func (s *Store) SavePendingLaunch(ctx context.Context, rec PendingLaunch) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO pending_launches (conversation, chat_id, text, actor_tenant, actor_user, event_id, expires_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(conversation) DO UPDATE SET
+		   chat_id = excluded.chat_id, text = excluded.text, actor_tenant = excluded.actor_tenant,
+		   actor_user = excluded.actor_user, event_id = excluded.event_id, expires_at = excluded.expires_at`,
+		rec.Conversation, rec.ChatID, rec.Text, rec.ActorTenant, rec.ActorUser, rec.EventID, rec.ExpiresAt)
+	if err != nil {
+		return fmt.Errorf("save pending launch: %w", err)
+	}
+	return nil
+}
+
+// PendingLaunch returns the pending launch for a conversation, if any.
+func (s *Store) PendingLaunch(ctx context.Context, conversation string) (PendingLaunch, bool, error) {
+	var rec PendingLaunch
+	err := s.db.QueryRowContext(ctx,
+		`SELECT conversation, chat_id, text, actor_tenant, actor_user, event_id, expires_at
+		 FROM pending_launches WHERE conversation = ?`, conversation).
+		Scan(&rec.Conversation, &rec.ChatID, &rec.Text, &rec.ActorTenant, &rec.ActorUser, &rec.EventID, &rec.ExpiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PendingLaunch{}, false, nil
+	}
+	if err != nil {
+		return PendingLaunch{}, false, fmt.Errorf("lookup pending launch: %w", err)
+	}
+	return rec, true, nil
+}
+
+// DeletePendingLaunch removes the pending launch for a conversation.
+func (s *Store) DeletePendingLaunch(ctx context.Context, conversation string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM pending_launches WHERE conversation = ?`, conversation); err != nil {
+		return fmt.Errorf("delete pending launch: %w", err)
+	}
+	return nil
 }

@@ -145,3 +145,47 @@ func ParseCardAction(payload []byte) (CardAction, error) {
 func (a *API) SendCard(ctx context.Context, chatID, cardJSON, uuid string) (string, error) {
 	return a.sendMessage(ctx, chatID, "interactive", cardJSON, uuid)
 }
+
+// ProfileChoice is one selectable launch profile shown on the selection card.
+type ProfileChoice struct {
+	Name string
+	ID   string
+}
+
+// BuildProfileCard renders the profile selection card for a new conversation as card
+// JSON 2.0 with one callback button per choice.
+func BuildProfileCard(conversation string, choices []ProfileChoice) (string, error) {
+	card := map[string]any{
+		"schema": "2.0",
+		"header": map[string]any{
+			"title":    map[string]any{"tag": "plain_text", "content": "选择 agent"},
+			"template": "blue",
+		},
+	}
+	elements := make([]map[string]any, 0, len(choices)+1)
+	elements = append(elements, map[string]any{
+		"tag":     "markdown",
+		"content": "请选择这次会话使用的 agent profile（1 小时内有效）：",
+	})
+	for _, choice := range choices {
+		elements = append(elements, map[string]any{
+			"tag":  "button",
+			"text": map[string]any{"tag": "plain_text", "content": choice.Name},
+			"type": "default",
+			"behaviors": []map[string]any{{
+				"type": "callback",
+				"value": map[string]string{
+					"action":       "select_profile",
+					"conversation": conversation,
+					"profile_id":   choice.ID,
+				},
+			}},
+		})
+	}
+	card["body"] = map[string]any{"elements": elements}
+	encoded, err := json.Marshal(card)
+	if err != nil {
+		return "", fmt.Errorf("encode card: %w", err)
+	}
+	return string(encoded), nil
+}

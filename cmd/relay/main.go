@@ -76,12 +76,18 @@ func run() error {
 	// exactly once.
 	workers := newWorkerPool(ctx, cfg.ReconcileInterval, logger)
 
+	var profiles []bridge.ProfileOption
+	for _, profile := range cfg.UpstreamProfiles {
+		profiles = append(profiles, bridge.ProfileOption{Name: profile.Name, ID: profile.ID})
+	}
+
 	relay, err := bridge.New(bridge.Options{
 		Store:             st,
 		Agents:            upstreamClient,
 		Sender:            chatAPI,
 		Streamer:          upstreamClient,
 		ProfileID:         cfg.UpstreamProfileID,
+		Profiles:          profiles,
 		TenantID:          cfg.UpstreamOrgID,
 		OperatorIDs:       cfg.OperatorIDs,
 		OnAgentRegistered: workers.startStream,

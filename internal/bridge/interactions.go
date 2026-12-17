@@ -41,7 +41,11 @@ func (b *Bridge) ReconcileInteractions(ctx context.Context, agentID string) erro
 			continue
 		}
 
-		cardJSON, err := chat.BuildCard(formFromInteraction(item), chat.CardMeta{InteractionID: item.ID, AgentID: agentID})
+		interactionAgent := item.AgentID
+		if interactionAgent == "" {
+			interactionAgent = agentID
+		}
+		cardJSON, err := chat.BuildCard(formFromInteraction(item), chat.CardMeta{InteractionID: item.ID, AgentID: interactionAgent})
 		if err != nil {
 			return fmt.Errorf("build card: %w", err)
 		}
@@ -58,11 +62,66 @@ func (b *Bridge) ReconcileInteractions(ctx context.Context, agentID string) erro
 	return nil
 }
 
+// selectProfile launches the agent chosen on a profile selection card.
+func (b *Bridge) selectProfile(ctx context.Context, action chat.CardAction) error {
+	key := action.Value["conversation"]
+	profileID := action.Value["profile_id"]
+	if key == "" || profileID == "" {
+		return fmt.Errorf("profile selection missing identifiers")
+	}
+	pending, ok, err := b.store.PendingLaunch(ctx, key)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("no pending profile selection for %s", key)
+	}
+	if b.now().Unix() > pending.ExpiresAt {
+		_ = b.store.DeletePendingLaunch(ctx, key)
+		return ErrSelectionExpired
+	}
+	valid := false
+	for _, profile := range b.profiles {
+		if profile.ID == profileID {
+			valid = true
+			break
+		}
+	}
+	if !valid {
+		return fmt.Errorf("unknown profile %s", profileID)
+	}
+	agent, err := b.agents.Launch(ctx, upstream.LaunchRequest{
+		ProfileID:      profileID,
+		Name:           agentName(key),
+		Text:           pending.Text,
+		Actor:          upstream.Actor{TenantID: pending.ActorTenant, UserID: pending.ActorUser},
+		IdempotencyKey: "launch:" + key + ":" + pending.EventID,
+	})
+	if err != nil {
+		return fmt.Errorf("launch agent: %w", err)
+	}
+	if err := b.store.Bind(ctx, key, agent.ID, profileID); err != nil {
+		return fmt.Errorf("bind conversation: %w", err)
+	}
+	if err := b.store.DeletePendingLaunch(ctx, key); err != nil {
+		return err
+	}
+	b.log.Info("agent launched from profile card", "conversation", key, "agent_id", agent.ID, "profile_id", profileID)
+	if b.onAgent != nil {
+		b.onAgent(agent.ID)
+	}
+	return nil
+}
+
 // HandleCardAction resolves an interaction when an allowed operator clicks a button.
 func (b *Bridge) HandleCardAction(ctx context.Context, action chat.CardAction) error {
 	if !b.isOperator(action.OperatorID) {
 		b.log.Warn("card action refused", "operator", action.OperatorID, "event_id", action.EventID)
 		return ErrNotOperator
+	}
+
+	if action.Value["action"] == "select_profile" {
+		return b.selectProfile(ctx, action)
 	}
 
 	interactionID := action.Value["interaction_id"]

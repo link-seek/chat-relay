@@ -17,12 +17,22 @@ type Config struct {
 	UpstreamProjectID string
 	UpstreamAPIToken  string
 	UpstreamProfileID string
+	// UpstreamProfiles is an optional list of named profiles ("name=id,name=id").
+	// When it has more than one entry, an unknown conversation gets a selection card
+	// instead of launching with the default profile.
+	UpstreamProfiles []ProfileOption
 
 	DBPath            string
 	OperatorIDs       []string
 	HTTPAddr          string
 	ReconcileInterval time.Duration
 	LogLevel          string
+}
+
+// ProfileOption is a named launch profile.
+type ProfileOption struct {
+	Name string
+	ID   string
 }
 
 // Load reads the process environment.
@@ -89,7 +99,41 @@ func load(get func(string) string) (*Config, error) {
 	}
 
 	cfg.OperatorIDs = splitIDs(get("RELAY_OPERATOR_IDS"))
+
+	profiles, err := parseProfiles(get("UPSTREAM_PROFILES"))
+	if err != nil {
+		return nil, err
+	}
+	cfg.UpstreamProfiles = profiles
+
 	return cfg, nil
+}
+
+// parseProfiles parses "name=id,name=id". Empty input yields nil.
+func parseProfiles(raw string) ([]ProfileOption, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	var out []ProfileOption
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		name, id, ok := strings.Cut(part, "=")
+		name = strings.TrimSpace(name)
+		id = strings.TrimSpace(id)
+		if !ok || name == "" || id == "" {
+			return nil, fmt.Errorf("UPSTREAM_PROFILES: invalid entry %q (want name=id)", part)
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("UPSTREAM_PROFILES: duplicate profile name %q", name)
+		}
+		seen[name] = true
+		out = append(out, ProfileOption{Name: name, ID: id})
+	}
+	return out, nil
 }
 
 // splitIDs turns a comma separated allowlist into a trimmed, non-empty slice.

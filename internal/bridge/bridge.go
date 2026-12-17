@@ -29,6 +29,18 @@ type Sender interface {
 	SendCard(ctx context.Context, chatID, cardJSON, uuid string) (string, error)
 }
 
+// ProfileOption is a named profile offered on the selection card.
+type ProfileOption struct {
+	Name string
+	ID   string
+}
+
+// profileChoiceTTL is how long a profile selection card stays answerable.
+const profileChoiceTTL = time.Hour
+
+// ErrSelectionExpired is returned when a profile selection card is clicked after expiry.
+var ErrSelectionExpired = errors.New("bridge: profile selection expired")
+
 // Options wires the bridge.
 type Options struct {
 	Store     *store.Store
@@ -36,6 +48,9 @@ type Options struct {
 	Sender    Sender
 	Streamer  Streamer
 	ProfileID string
+	// Profiles enables the selection card when it has more than one entry. ProfileID
+	// stays the default for single-profile deployments.
+	Profiles []ProfileOption
 	// TenantID is recorded as the actor's provider tenant on every inbound message.
 	TenantID string
 	// OperatorIDs is the allowlist of users allowed to answer interaction cards.
@@ -53,6 +68,7 @@ type Bridge struct {
 	sender         Sender
 	streamer       Streamer
 	profileID      string
+	profiles       []ProfileOption
 	tenantID       string
 	operators      []string
 	onAgent        func(string)
@@ -80,6 +96,7 @@ func New(opts Options) (*Bridge, error) {
 		sender:         opts.Sender,
 		streamer:       opts.Streamer,
 		profileID:      opts.ProfileID,
+		profiles:       append([]ProfileOption(nil), opts.Profiles...),
 		tenantID:       opts.TenantID,
 		operators:      append([]string(nil), opts.OperatorIDs...),
 		onAgent:        opts.OnAgentRegistered,
@@ -121,6 +138,33 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 	}
 
 	if !bound {
+		if len(b.profiles) > 1 {
+			pending := store.PendingLaunch{
+				Conversation: key,
+				ChatID:       msg.ChatID,
+				Text:         msg.Text,
+				ActorTenant:  b.tenantID,
+				ActorUser:    msg.SenderID,
+				EventID:      msg.EventID,
+				ExpiresAt:    b.now().Add(profileChoiceTTL).Unix(),
+			}
+			if err := b.store.SavePendingLaunch(ctx, pending); err != nil {
+				return fmt.Errorf("save pending launch: %w", err)
+			}
+			choices := make([]chat.ProfileChoice, 0, len(b.profiles))
+			for _, profile := range b.profiles {
+				choices = append(choices, chat.ProfileChoice{Name: profile.Name, ID: profile.ID})
+			}
+			cardJSON, err := chat.BuildProfileCard(key, choices)
+			if err != nil {
+				return fmt.Errorf("build profile card: %w", err)
+			}
+			if _, err := b.sender.SendCard(ctx, msg.ChatID, cardJSON, "profile:"+key+":"+msg.EventID); err != nil {
+				return fmt.Errorf("send profile card: %w", err)
+			}
+			b.log.Info("profile selection card sent", "conversation", key)
+			return nil
+		}
 		agent, err := b.agents.Launch(ctx, upstream.LaunchRequest{
 			ProfileID:      b.profileID,
 			Name:           agentName(key),
