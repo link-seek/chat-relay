@@ -167,6 +167,12 @@ func TestOpenMigratesAnOlderSchema(t *testing.T) {
 	if _, err := raw.ExecContext(ctx, `INSERT INTO conversations VALUES ('dm:legacy','agt_old','aprf_old',1)`); err != nil {
 		t.Fatalf("seed old row: %v", err)
 	}
+	if _, err := raw.ExecContext(ctx, `CREATE TABLE pending_launches (conversation TEXT PRIMARY KEY, chat_id TEXT NOT NULL, text TEXT NOT NULL, actor_tenant TEXT NOT NULL, actor_user TEXT NOT NULL, event_id TEXT NOT NULL, expires_at INTEGER NOT NULL)`); err != nil {
+		t.Fatalf("create old pending table: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, `INSERT INTO pending_launches VALUES ('dm:legacy','oc','hi','t','u','evt',99)`); err != nil {
+		t.Fatalf("seed old pending row: %v", err)
+	}
 	_ = raw.Close()
 
 	store, err := Open(ctx, path)
@@ -187,5 +193,12 @@ func TestOpenMigratesAnOlderSchema(t *testing.T) {
 	}
 	if _, err := store.Enqueue(ctx, "dm:new", `{"text":"x"}`); err != nil {
 		t.Fatalf("outbox table missing after migration: %v", err)
+	}
+	pending, ok, err := store.PendingLaunch(ctx, "dm:legacy")
+	if err != nil || !ok || pending.MessageID != "" || pending.Attachments != "[]" {
+		t.Fatalf("old pending row after migration = %#v,%v,%v", pending, ok, err)
+	}
+	if err := store.SavePendingLaunch(ctx, PendingLaunch{Conversation: "dm:legacy", ChatID: "oc", Text: "new", MessageID: "om-2", Attachments: "[]", ExpiresAt: 200}); err != nil {
+		t.Fatalf("save pending after migration: %v", err)
 	}
 }

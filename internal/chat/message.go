@@ -8,16 +8,28 @@ import (
 
 // Message is a decoded inbound chat message, reduced to what routing needs.
 type Message struct {
-	EventID    string
-	ChatID     string
-	ChatType   string // p2p | group
-	MessageID  string
-	ThreadID   string // thread root: the message that started the thread
-	SenderID   string
-	SenderType string // "user" or "app"
-	Text       string
-	Mentions   []Mention
+	EventID     string
+	ChatID      string
+	ChatType    string // p2p | group
+	MessageID   string
+	ThreadID    string // thread root: the message that started the thread
+	SenderID    string
+	SenderType  string // "user" or "app"
+	Text        string
+	Mentions    []Mention
+	Attachments []Attachment
 }
+
+// Attachment is a file or image carried by an inbound message. Key is the platform's
+// file_key or image_key; the bytes are downloaded with the message id.
+type Attachment struct {
+	Kind string // "file" or "image"
+	Key  string
+	Name string
+}
+
+// HasContent reports whether the message carries text or an attachment worth routing.
+func (m Message) HasContent() bool { return m.Text != "" || len(m.Attachments) > 0 }
 
 // Mention is a user or bot referenced in the message.
 type Mention struct {
@@ -109,15 +121,42 @@ func ParseMessageEvent(payload []byte) (Message, error) {
 	if msg.MessageID == "" || msg.ChatID == "" {
 		return Message{}, fmt.Errorf("decode message event: missing message_id or chat_id")
 	}
-	if msg.MessageType != "text" {
+	var text string
+	var attachments []Attachment
+	switch msg.MessageType {
+	case "text":
+		var content struct {
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal([]byte(msg.Content), &content); err != nil {
+			return Message{}, fmt.Errorf("decode message content: %w", err)
+		}
+		text = content.Text
+	case "file":
+		var content struct {
+			FileKey  string `json:"file_key"`
+			FileName string `json:"file_name"`
+		}
+		if err := json.Unmarshal([]byte(msg.Content), &content); err != nil {
+			return Message{}, fmt.Errorf("decode file content: %w", err)
+		}
+		if content.FileKey == "" {
+			return Message{}, fmt.Errorf("file message missing file_key")
+		}
+		attachments = append(attachments, Attachment{Kind: "file", Key: content.FileKey, Name: content.FileName})
+	case "image":
+		var content struct {
+			ImageKey string `json:"image_key"`
+		}
+		if err := json.Unmarshal([]byte(msg.Content), &content); err != nil {
+			return Message{}, fmt.Errorf("decode image content: %w", err)
+		}
+		if content.ImageKey == "" {
+			return Message{}, fmt.Errorf("image message missing image_key")
+		}
+		attachments = append(attachments, Attachment{Kind: "image", Key: content.ImageKey})
+	default:
 		return Message{}, fmt.Errorf("unsupported message type %q", msg.MessageType)
-	}
-
-	var content struct {
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal([]byte(msg.Content), &content); err != nil {
-		return Message{}, fmt.Errorf("decode message content: %w", err)
 	}
 
 	mentions := make([]Mention, 0, len(msg.Mentions))
@@ -134,15 +173,16 @@ func ParseMessageEvent(payload []byte) (Message, error) {
 	}
 
 	return Message{
-		EventID:    raw.Header.EventID,
-		ChatID:     msg.ChatID,
-		ChatType:   msg.ChatType,
-		MessageID:  msg.MessageID,
-		ThreadID:   thread,
-		SenderID:   raw.Event.Sender.SenderID.OpenID,
-		SenderType: raw.Event.Sender.SenderType,
-		Text:       stripMentionKeys(content.Text, mentions),
-		Mentions:   mentions,
+		EventID:     raw.Header.EventID,
+		ChatID:      msg.ChatID,
+		ChatType:    msg.ChatType,
+		MessageID:   msg.MessageID,
+		ThreadID:    thread,
+		SenderID:    raw.Event.Sender.SenderID.OpenID,
+		SenderType:  raw.Event.Sender.SenderType,
+		Text:        stripMentionKeys(text, mentions),
+		Mentions:    mentions,
+		Attachments: attachments,
 	}, nil
 }
 

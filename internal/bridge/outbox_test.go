@@ -46,6 +46,10 @@ func (f *flakySender) SendCard(ctx context.Context, chatID, cardJSON, uuid strin
 	return f.inner.SendCard(ctx, chatID, cardJSON, uuid)
 }
 
+func (f *flakySender) SendFile(ctx context.Context, chatID, filename, contentType string, data []byte, uuid string) (string, error) {
+	return f.inner.SendFile(ctx, chatID, filename, contentType, data, uuid)
+}
+
 func (f *flakySender) Sent() ([]string, []string) { return f.inner.Sent() }
 
 func TestReplyQueuesAndFlushDelivers(t *testing.T) {

@@ -85,10 +85,10 @@ func (b *Bridge) consumeStream(ctx context.Context, agentID string, reader upstr
 		}
 
 		switch frame.Event {
-		case "model_output":
+		case "model_output", "tool_result":
 			var event upstream.Event
 			if err := json.Unmarshal([]byte(frame.Data), &event); err != nil {
-				b.log.Warn("undecodable model_output", "agent_id", agentID, "error", err)
+				b.log.Warn("undecodable event", "agent_id", agentID, "event", frame.Event, "error", err)
 				continue
 			}
 			sequence := event.Sequence
@@ -97,10 +97,18 @@ func (b *Bridge) consumeStream(ctx context.Context, agentID string, reader upstr
 					sequence = parsed
 				}
 			}
-			if text := event.Text(); text != "" {
-				uuid := "out:" + agentID + ":" + strconv.FormatInt(sequence, 10)
-				if err := b.Reply(ctx, agentID, text, uuid); err != nil {
-					b.log.Error("reply failed", "agent_id", agentID, "error", err)
+			if frame.Event == "model_output" {
+				if text := event.Text(); text != "" {
+					uuid := "out:" + agentID + ":" + strconv.FormatInt(sequence, 10)
+					if err := b.Reply(ctx, agentID, text, uuid); err != nil {
+						b.log.Error("reply failed", "agent_id", agentID, "error", err)
+					}
+				}
+			}
+			for _, artifactID := range event.ArtifactIDs() {
+				uuid := "art:" + artifactID + ":" + strconv.FormatInt(sequence, 10)
+				if err := b.ReplyArtifact(ctx, agentID, artifactID, uuid); err != nil {
+					b.log.Error("artifact reply failed", "agent_id", agentID, "artifact_id", artifactID, "error", err)
 				}
 			}
 			if sequence > 0 {

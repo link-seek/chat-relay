@@ -110,6 +110,8 @@ CREATE TABLE IF NOT EXISTS pending_launches (
   actor_tenant TEXT NOT NULL,
   actor_user   TEXT NOT NULL,
   event_id     TEXT NOT NULL,
+  message_id   TEXT NOT NULL DEFAULT '',
+  attachments  TEXT NOT NULL DEFAULT '[]',
   expires_at   INTEGER NOT NULL
 );
 
@@ -120,6 +122,53 @@ CREATE INDEX IF NOT EXISTS interactions_open ON interactions (state, agent_id);
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("apply schema: %w", err)
+	}
+	// Databases created before attachment-pending launches lack these columns.
+	for _, column := range []struct {
+		name string
+		ddl  string
+	}{
+		{"message_id", "TEXT NOT NULL DEFAULT ''"},
+		{"attachments", "TEXT NOT NULL DEFAULT '[]'"},
+	} {
+		if err := s.ensureColumn(ctx, "pending_launches", column.name, column.ddl); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ensureColumn adds a column when it is not already present (SQLite has no
+// ADD COLUMN IF NOT EXISTS).
+func (s *Store) ensureColumn(ctx context.Context, table, column, ddl string) error {
+	rows, err := s.db.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
+	if err != nil {
+		return fmt.Errorf("inspect %s: %w", table, err)
+	}
+	found := false
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt any
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan %s columns: %w", table, err)
+		}
+		if name == column {
+			found = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("inspect %s columns: %w", table, err)
+	}
+	_ = rows.Close()
+	if found {
+		return nil
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+column+` `+ddl); err != nil {
+		return fmt.Errorf("add %s.%s: %w", table, column, err)
 	}
 	return nil
 }
@@ -390,18 +439,25 @@ type PendingLaunch struct {
 	ActorTenant  string
 	ActorUser    string
 	EventID      string
+	MessageID    string
+	Attachments  string // JSON array of chat attachments, fetched when the user chooses
 	ExpiresAt    int64
 }
 
 // SavePendingLaunch stores (or replaces) the pending launch for a conversation.
 func (s *Store) SavePendingLaunch(ctx context.Context, rec PendingLaunch) error {
+	attachments := rec.Attachments
+	if attachments == "" {
+		attachments = "[]"
+	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO pending_launches (conversation, chat_id, text, actor_tenant, actor_user, event_id, expires_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO pending_launches (conversation, chat_id, text, actor_tenant, actor_user, event_id, message_id, attachments, expires_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(conversation) DO UPDATE SET
 		   chat_id = excluded.chat_id, text = excluded.text, actor_tenant = excluded.actor_tenant,
-		   actor_user = excluded.actor_user, event_id = excluded.event_id, expires_at = excluded.expires_at`,
-		rec.Conversation, rec.ChatID, rec.Text, rec.ActorTenant, rec.ActorUser, rec.EventID, rec.ExpiresAt)
+		   actor_user = excluded.actor_user, event_id = excluded.event_id, message_id = excluded.message_id,
+		   attachments = excluded.attachments, expires_at = excluded.expires_at`,
+		rec.Conversation, rec.ChatID, rec.Text, rec.ActorTenant, rec.ActorUser, rec.EventID, rec.MessageID, attachments, rec.ExpiresAt)
 	if err != nil {
 		return fmt.Errorf("save pending launch: %w", err)
 	}
@@ -412,9 +468,9 @@ func (s *Store) SavePendingLaunch(ctx context.Context, rec PendingLaunch) error 
 func (s *Store) PendingLaunch(ctx context.Context, conversation string) (PendingLaunch, bool, error) {
 	var rec PendingLaunch
 	err := s.db.QueryRowContext(ctx,
-		`SELECT conversation, chat_id, text, actor_tenant, actor_user, event_id, expires_at
+		`SELECT conversation, chat_id, text, actor_tenant, actor_user, event_id, message_id, attachments, expires_at
 		 FROM pending_launches WHERE conversation = ?`, conversation).
-		Scan(&rec.Conversation, &rec.ChatID, &rec.Text, &rec.ActorTenant, &rec.ActorUser, &rec.EventID, &rec.ExpiresAt)
+		Scan(&rec.Conversation, &rec.ChatID, &rec.Text, &rec.ActorTenant, &rec.ActorUser, &rec.EventID, &rec.MessageID, &rec.Attachments, &rec.ExpiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PendingLaunch{}, false, nil
 	}
