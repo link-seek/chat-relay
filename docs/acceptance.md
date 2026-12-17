@@ -23,7 +23,7 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | ID | Claim | How | Evidence | State |
 | -- | ----- | --- | -------- | ----- |
 | L1.1 | Mention in a group launches exactly one agent | `bridge.TestFirstMentionLaunchesAndSecondInputs` **+ live run**: user message `om_x100b7d03ba9604b4b1d0a36ba7e6f12` → agent `agt_bcdv3rpa65gsbfw7uk2nfaogke` | agent id bound to key | **done (T + live)** |
-| L1.2 | Second message in the same thread feeds the same agent | `bridge.TestFirstMentionLaunchesAndSecondInputs` | input idempotency key | **done (test)** |
+| L1.2 | Second message in a plain group feeds the same agent (one agent per group) | `bridge.TestFirstMentionLaunchesAndSecondInputs` **+ live run**: second mention produced `agent_input` on the same agent, no new launch | input idempotency key | **done (T + live)** |
 | L1.3 | A different thread in the same group gets its own agent | `TestDifferentThreadsGetDifferentAgents` | two distinct bindings | **done** |
 | L1.4 | Direct message starts and continues one agent | `TestDirectMessageStartsWithoutMention` | binding `dm:` | **T done**, E pending |
 | L1.5 | Duplicate delivery of the same event is a no-op | `TestDuplicateEventIsNoOp` + `store.TestMarkEventIsIdempotent` | single row | **done** |
@@ -108,3 +108,14 @@ release record.
 That transcript proves the long connection receives, a mention launches an agent, and SSE output is delivered back
 to the originating chat in the real tenant. Content quality depends on the upstream profile (the current one is a
 leftover test profile instructing `WEB_AGENT_OK`), which is a configuration item, not a relay defect.
+
+
+## Live run 2 — plain-group reuse (2026-12-17 07:09 UTC)
+
+| Step | Evidence |
+| first mention | `om_x100b7d0ce420acbcb06b6c00fa69129` → pod log `agent launched conversation="chat:oc_…" agent_id=agt_mavczkwcjnboxlxaqa44fvn5ca` |
+| reply | bot message in the group at 07:09:43 |
+| second mention | agent timeline event 4 `agent_input 第二句：请回复 PLAIN_TWO` on the **same** agent; event 5 is its model output |
+| no second launch | pod log shows exactly one `agent launched` |
+
+This is the fix for the defect found earlier: a plain group previously keyed by message id and launched a fresh agent per message (which exhausted the upstream machine pool). Live confirmation: two mentions, one agent.
