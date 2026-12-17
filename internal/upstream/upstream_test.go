@@ -292,3 +292,14 @@ func TestStreamParsesFramesAndResumes(t *testing.T) {
 		t.Fatalf("expected EOF, got %v", err)
 	}
 }
+
+func TestEventTextIgnoresReasoningBlocks(t *testing.T) {
+	event := Event{Blocks: []TextBlock{
+		{Type: "reasoning", Text: "secret chain of thought"},
+		{Type: "text", Text: "最终回答"},
+		{Type: "tool_call", Text: ""},
+	}}
+	if got := event.Text(); got != "最终回答" {
+		t.Fatalf("Text() = %q, want only the text block", got)
+	}
+}
