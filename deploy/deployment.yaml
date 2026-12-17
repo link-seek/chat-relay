@@ -34,6 +34,11 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
+            # Distroless sets USER to the *name* "nonroot"; kubelet cannot verify a
+            # named user against runAsNonRoot, so pin the numeric UID it maps to.
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
             capabilities:
               drop: ["ALL"]
           ports:
