@@ -203,10 +203,14 @@ records the chat message id. `tool_call_update` with `interaction_update` trigge
 reconcile pass for that agent rather than trusting the frame.
 
 **Interaction.** Reconcile lists open interactions, renders a card per interaction (one
-`message_id` recorded), and posts it. A card callback is validated against
+`message_id` recorded), and posts it. Questions with an `allows_text` option wrap their
+buttons in a JSON 2.0 form container with an optional `reason_<q>` input; the callback's
+`form_value` is forwarded as the answer text. A card callback is validated against
 `RELAY_OPERATOR_IDS`, then resolved upstream with the actor of the clicking user. On
-success the card is replaced with a read-only summary; on `409` the card is refreshed from
-the upstream state.
+success the callback response carries a read-only replacement card (`card.type: raw`);
+on `409` the card is refreshed from the all-states interaction list and returned
+read-only. Reconcile also compares cached open cards with all upstream states and PATCHes
+stale cards read-only when an interaction was resolved in the dashboard or canceled.
 
 **Reconcile.** Every `RELAY_RECONCILE_INTERVAL` (default 5m) and on startup: for each
 bound agent, compare stored open interactions with upstream, re-render stale cards, and
