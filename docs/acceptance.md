@@ -82,7 +82,7 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | L6.1b | Shipped image is distroless, shell-less and non-root, and its binary fails closed on missing configuration | CI job `image` | `no shell in image`, `image user: nonroot:nonroot`, expected config error | **done** |
 | L6.2 | Image and manifest are shipped in one commit, digest pinned | image digest `sha256:a4a2efd8…` pinned in `deploy/kustomization.yaml`; manifests published as an Flux OCI artifact | digest + artifact digest | **done** |
 | L6.3 | Deployment reaches Ready and stays up 24h without intervention | M | uptime + restart count | pending |
-| L6.4 | Rollback by digest succeeds and the probe turns green | Drill attempted: pinning the previous digest failed with `MANIFEST_UNKNOWN` because only the moving `latest` tag was pushed and untagged manifests are GC'd. Fixed by pushing an immutable `sha-<commit>` tag per build; re-drill pending | digest swap + probe | **partial (blocked by retention, now fixed)** |
+| L6.4 | Rollback by digest succeeds and the probe turns green | Drill succeeded: pinned sha-tagged artifact `05cb6ae1` (image `e4637f6f`) -> Flux `ReconciliationSucceeded`, pod running the old image `e4637f6f`; restored to `d8b982ac` (image `777ad0c0`) afterwards | digest swap + probe | **done** |
 
 ## Real-tenant acceptance (human)
 
@@ -148,3 +148,14 @@ Consequence for the runbook: roll back to a **tagged** artifact digest, never to
 
 - `UPSTREAM_PROFILES=name=id,...`: >1 entry turns the first message of an unknown conversation into a selection card (1h TTL, pending launch row). Choice launches with the selected profile and binds; expired/stranger/unknown choices are rejected.
 - `OpenInteractions` now asks for `include_subagents=true` and the card carries the interaction's own agent id, so a subagent's approval resolves against the subagent while the message stays in the parent chat.
+
+
+## Rollback drill round 2 (2026-12-17 ~13:20 UTC)
+
+| Step | Evidence |
+| pin old artifact | k8s-platform PR #124 -> `OCIRepository` digest `05cb6ae1` (`sha-9dd7feec`) |
+| Flux applied | `prod-app-chat-relay` attempted revision `sha256:05cb6ae1…`, `ReconciliationSucceeded` |
+| pod rolled back | `…/chat-relay@sha256:e4637f6f…` Running |
+| restore | k8s-platform PR #125 -> digest `d8b982ac` (L3 build, image `777ad0c0`); pod returns and stays Ready |
+
+Only sha-tagged artifact digests are valid rollback targets (`latest`-only digests are garbage-collected).
