@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -147,5 +148,44 @@ func TestOutboxLifecycle(t *testing.T) {
 	due, err = s.DueOutbox(ctx, now.Add(time.Hour), 10)
 	if err != nil || len(due) != 0 {
 		t.Fatalf("failed item became due again: %#v err=%v", due, err)
+	}
+}
+
+// TestOpenMigratesAnOlderSchema opens a database file that only has the original table
+// and proves the migration adds the rest without losing rows.
+func TestOpenMigratesAnOlderSchema(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.db")
+
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatalf("open raw: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, `CREATE TABLE conversations (key TEXT PRIMARY KEY, agent_id TEXT NOT NULL, profile_id TEXT NOT NULL, created_at INTEGER NOT NULL)`); err != nil {
+		t.Fatalf("create old schema: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, `INSERT INTO conversations VALUES ('dm:legacy','agt_old','aprf_old',1)`); err != nil {
+		t.Fatalf("seed old row: %v", err)
+	}
+	_ = raw.Close()
+
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	defer store.Close()
+
+	agent, ok, err := store.AgentFor(ctx, "dm:legacy")
+	if err != nil || !ok || agent != "agt_old" {
+		t.Fatalf("legacy row lost: %q %v %v", agent, ok, err)
+	}
+	if err := store.Bind(ctx, "dm:new", "agt_new", "aprf"); err != nil {
+		t.Fatalf("write after migration: %v", err)
+	}
+	if _, err := store.MarkEvent(ctx, "evt-1", "agt_new"); err != nil {
+		t.Fatalf("dedupe table missing after migration: %v", err)
+	}
+	if _, err := store.Enqueue(ctx, "dm:new", `{"text":"x"}`); err != nil {
+		t.Fatalf("outbox table missing after migration: %v", err)
 	}
 }
