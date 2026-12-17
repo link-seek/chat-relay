@@ -41,7 +41,7 @@ func (b *Bridge) ReconcileInteractions(ctx context.Context, agentID string) erro
 			continue
 		}
 
-		cardJSON, err := chat.BuildCard(formFromInteraction(item))
+		cardJSON, err := chat.BuildCard(formFromInteraction(item), chat.CardMeta{InteractionID: item.ID, AgentID: agentID})
 		if err != nil {
 			return fmt.Errorf("build card: %w", err)
 		}

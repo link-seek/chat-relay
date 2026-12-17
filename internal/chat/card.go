@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 )
 
 // Form is a renderable interaction: a title, labelled context rows and questions.
@@ -41,35 +42,57 @@ type CardAction struct {
 	Value         map[string]string
 }
 
-// BuildCard renders a form as an interactive card payload.
+// CardMeta carries the identifiers a button must send back.
+type CardMeta struct {
+	InteractionID string
+	AgentID       string
+}
+
+// BuildCard renders a form as a card JSON 2.0 payload with callback buttons.
 //
-// Permission forms are rendered as two buttons (Allow/Deny). Question forms render one
-// button per option. Free-text answers are not collected from the card yet.
-func BuildCard(form Form) (string, error) {
+// Layout follows the official 2.0 structure: `schema`, `body.elements`, and buttons as
+// `{"tag":"button","behaviors":[{"type":"callback","value":{...}}]}`. The deprecated
+// 1.0 `action` container is not used.
+func BuildCard(form Form, meta CardMeta) (string, error) {
 	card := map[string]any{
-		"config": map[string]any{"wide_screen_mode": true},
+		"schema": "2.0",
 		"header": map[string]any{
 			"title":    map[string]any{"tag": "plain_text", "content": form.Title},
 			"template": "orange",
 		},
 	}
-	elements := make([]map[string]any, 0, len(form.Context)+len(form.Questions)+1)
+	elements := make([]map[string]any, 0, len(form.Context)+len(form.Questions)*2+2)
 	for _, pair := range form.Context {
 		elements = append(elements, map[string]any{
-			"tag": "div",
-			"text": map[string]any{
-				"tag":     "lark_md",
-				"content": fmt.Sprintf("**%s**\n%s", pair.Label, pair.Value),
-			},
+			"tag":     "markdown",
+			"content": fmt.Sprintf("**%s**：%s", pair.Label, pair.Value),
 		})
 	}
 	for _, question := range form.Questions {
-		elements = append(elements, map[string]any{
-			"tag":  "div",
-			"text": map[string]any{"tag": "lark_md", "content": question.Prompt},
-		})
+		elements = append(elements, map[string]any{"tag": "markdown", "content": question.Prompt})
+		for index, option := range question.Options {
+			buttonType := "default"
+			if index == 0 {
+				buttonType = "primary"
+			} else if option.Label == "Deny" {
+				buttonType = "danger"
+			}
+			elements = append(elements, map[string]any{
+				"tag":  "button",
+				"text": map[string]any{"tag": "plain_text", "content": option.Label},
+				"type": buttonType,
+				"behaviors": []map[string]any{{
+					"type": "callback",
+					"value": map[string]string{
+						"interaction_id": meta.InteractionID,
+						"agent_id":       meta.AgentID,
+						"option":         strconv.Itoa(index),
+					},
+				}},
+			})
+		}
 	}
-	card["elements"] = elements
+	card["body"] = map[string]any{"elements": elements}
 	encoded, err := json.Marshal(card)
 	if err != nil {
 		return "", fmt.Errorf("encode card: %w", err)
