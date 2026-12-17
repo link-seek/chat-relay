@@ -32,16 +32,17 @@ func (m Message) IsDirect() bool { return m.ChatType == "p2p" }
 // MentionsSomeone reports whether the message references at least one user or bot.
 func (m Message) MentionsSomeone() bool { return len(m.Mentions) > 0 }
 
-// ConversationKey is the routing key: one agent per thread, or per direct chat.
+// ConversationKey is the routing key: one agent per thread when the chat has threads,
+// otherwise one agent per group. A plain group message must NOT mint a new key per
+// message id, or every mention would launch another agent.
 func (m Message) ConversationKey() string {
 	if m.IsDirect() {
 		return "dm:" + m.ChatID
 	}
-	root := m.ThreadID
-	if root == "" {
-		root = m.MessageID
+	if root := m.ThreadID; root != "" {
+		return "chat:" + m.ChatID + ":thread:" + root
 	}
-	return "chat:" + m.ChatID + ":thread:" + root
+	return "chat:" + m.ChatID
 }
 
 // ChatIDFromKey recovers the chat id from a conversation key.
@@ -53,6 +54,9 @@ func ChatIDFromKey(key string) (string, bool) {
 		rest := strings.TrimPrefix(key, "chat:")
 		if idx := strings.Index(rest, ":thread:"); idx > 0 {
 			return rest[:idx], true
+		}
+		if rest != "" {
+			return rest, true // plain group key: chat:<chat id>
 		}
 	}
 	return "", false

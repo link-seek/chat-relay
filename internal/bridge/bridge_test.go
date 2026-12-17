@@ -149,7 +149,7 @@ func TestFirstMentionLaunchesAndSecondInputs(t *testing.T) {
 		t.Fatalf("calls after first = launch %d input %d", agents.launchCalls, agents.inputCalls)
 	}
 	launch := agents.launches[0]
-	if launch.IdempotencyKey != "launch:chat:oc-1:thread:om-1:evt-1" {
+	if launch.IdempotencyKey != "launch:chat:oc-1:evt-1" {
 		t.Fatalf("launch key = %q", launch.IdempotencyKey)
 	}
 	if launch.Actor.UserID != "ou_user" || launch.Actor.TenantID != "chat-tenant" {
@@ -159,8 +159,8 @@ func TestFirstMentionLaunchesAndSecondInputs(t *testing.T) {
 		t.Fatalf("profile = %q", launch.ProfileID)
 	}
 
+	// A plain group has no thread: the second message must land on the same key.
 	reply := groupMessage("evt-2", "om-2")
-	reply.ThreadID = "om-1" // reply inside the same thread
 	if err := b.HandleMessage(ctx, reply); err != nil {
 		t.Fatalf("second message: %v", err)
 	}
@@ -180,6 +180,7 @@ func TestDifferentThreadsGetDifferentAgents(t *testing.T) {
 		t.Fatalf("first: %v", err)
 	}
 	second := groupMessage("evt-2", "om-9")
+	second.ThreadID = "om-9" // a real thread root makes it a different conversation
 	if err := b.HandleMessage(ctx, second); err != nil {
 		t.Fatalf("second: %v", err)
 	}
@@ -187,7 +188,7 @@ func TestDifferentThreadsGetDifferentAgents(t *testing.T) {
 		t.Fatalf("launches = %d, want 2", agents.launchCalls)
 	}
 	keys := map[string]bool{}
-	for _, bnd := range []string{"chat:oc-1:thread:om-1", "chat:oc-1:thread:om-9"} {
+	for _, bnd := range []string{"chat:oc-1", "chat:oc-1:thread:om-9"} {
 		agent, ok, err := st.AgentFor(ctx, bnd)
 		if err != nil || !ok {
 			t.Fatalf("binding %s missing: %v", bnd, err)
@@ -281,7 +282,7 @@ func TestReplyRoutesToBoundChat(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	// Agent id is derived from the launch key in the fake.
-	if err := b.Reply(ctx, "agt_launch:chat:oc-1:thread:om-1:evt-1", "done", "uuid-1"); err != nil {
+	if err := b.Reply(ctx, "agt_launch:chat:oc-1:evt-1", "done", "uuid-1"); err != nil {
 		t.Fatalf("reply: %v", err)
 	}
 	if _, err := b.FlushOutbox(ctx); err != nil {

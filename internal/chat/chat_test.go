@@ -37,7 +37,7 @@ func TestParseMessageEventGroupMention(t *testing.T) {
 	if !msg.MentionsSomeone() || msg.Mentions[0].Name != "relay" {
 		t.Fatalf("mentions = %#v", msg.Mentions)
 	}
-	if msg.ConversationKey() != "chat:oc-1:thread:om-1" {
+	if msg.ConversationKey() != "chat:oc-1" {
 		t.Fatalf("key = %q", msg.ConversationKey())
 	}
 }

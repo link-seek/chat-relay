@@ -54,7 +54,7 @@ func TestReplyQueuesAndFlushDelivers(t *testing.T) {
 	if err := b.HandleMessage(ctx, groupMessage("evt-1", "om-1")); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	agentID := "agt_launch:chat:oc-1:thread:om-1:evt-1"
+	agentID := "agt_launch:chat:oc-1:evt-1"
 
 	if err := b.Reply(ctx, agentID, "queued answer", "uuid-q"); err != nil {
 		t.Fatalf("reply: %v", err)

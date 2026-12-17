@@ -13,7 +13,7 @@ import (
 func permissionInteraction(id string) upstream.Interaction {
 	return upstream.Interaction{
 		ID:      id,
-		AgentID: "agt_launch:chat:oc-1:thread:om-1:evt-1",
+		AgentID: "agt_launch:chat:oc-1:evt-1",
 		Kind:    "permission",
 		State:   "open",
 		Request: upstream.FormRequest{
