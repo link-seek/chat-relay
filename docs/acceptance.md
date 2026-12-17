@@ -25,11 +25,11 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | L1.1 | Mention in a group launches exactly one agent | `bridge.TestFirstMentionLaunchesAndSecondInputs` **+ live run**: user message `om_x100b7d03ba9604b4b1d0a36ba7e6f12` → agent `agt_bcdv3rpa65gsbfw7uk2nfaogke` | agent id bound to key | **done (T + live)** |
 | L1.2 | Second message in a plain group feeds the same agent (one agent per group) | `bridge.TestFirstMentionLaunchesAndSecondInputs` **+ live run**: second mention produced `agent_input` on the same agent, no new launch | input idempotency key | **done (T + live)** |
 | L1.3 | A different thread in the same group gets its own agent | `TestDifferentThreadsGetDifferentAgents` | two distinct bindings | **done** |
-| L1.4 | Direct message starts and continues one agent | `TestDirectMessageStartsWithoutMention` | binding `dm:` | **T done**, E pending |
+| L1.4 | Direct message starts and continues one agent | `TestDirectMessageStartsWithoutMention` **+ live**: DM `oc_14bbd8ab6cb93d0b9ad6b2a5790b6dec` bound to `agt_xrvsdkgiwja6roevwmex2pmrl4`; later image/file/text messages continued on the same agent (events 20/30/34) | binding `dm:` | **done (T + live)** |
 | L1.5 | Duplicate delivery of the same event is a no-op | `TestDuplicateEventIsNoOp` + `store.TestMarkEventIsIdempotent` | single row | **done** |
-| L1.6 | Long output is split at platform limits and keeps code blocks intact | T | chunk boundaries + reassembled text equal | pending |
-| L1.7 | Empty or error output does not spam the chat | T | no outbox row | pending |
-| L1.8 | Bot removed from a group does not crash the relay | T | error logged, worker continues | pending |
+| L1.6 | Long output is split at platform limits and keeps code blocks intact | `chat.TestSplitTextPlainLosslessAndBounded`, `TestSplitTextRespectsUTF8Boundaries`, `TestSplitTextKeepsShortCodeBlockIntact`, `TestSplitTextReopensFenceAcrossChunks`, `bridge.TestReplySplitsLongTextIntoBoundedChunks` | chunks ≤60 KiB, rune-safe, fence reopened/closed, plain reassembly equal original | **done (T)** |
+| L1.7 | Empty or error output does not spam the chat | `bridge.TestEmptyErrorAndDeltaFramesDoNotQueueOutbox` | delta/error/empty/reasoning-only frames queue nothing; only real text block delivered | **done (T)** |
+| L1.8 | Bot removed from a group does not crash the relay | `bridge.TestBotRemovedChatErrorDoesNotStopLaterSends` | chat error 230002 retried without panic; next message delivered after recovery | **done (T)** |
 
 ## L2 — interactions
 
@@ -37,11 +37,11 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | -- | ----- | --- | -------- | ----- |
 | L2.1 | Permission card renders title, context and Allow/Deny | `card.TestBuildCardUsesJSON2AndCallbackButtons` **+ live**: card `om_x100b7d0e3d16b4acb171407a92a5845` clicked in Feishu | card payload | **done (T + live)** |
 | L2.2 | Allow resolves with option 0 and the agent continues | `TestCardActionResolvesAndRefusesNonOperator` **+ live**: resolve logged with `operator=ou_9bb4…`; agent ran `hostname` and replied | resolved state | **done (T + live)** |
-| L2.3 | Deny forwards the decision upstream (reason text not collected from the card yet) | `TestCardActionResolvesAndRefusesNonOperator` **+ live**: `option_indices [1]`, agent saw `tool_result denied` | resolved state | **partial (no free-text)** |
-| L2.4 | Question cards render single, multi and free-text forms | buttons render; **free-text input not collected** | card JSON variants | **partial** |
-| L2.5 | Answering in the upstream dashboard first leaves the card read-only | M + T | card refreshed, no overwrite | pending |
-| L2.6 | Canceled interaction closes the card | T | card replaced with canceled state | pending |
-| L2.7 | Double click resolves once; the second attempt gets 409 and a refresh | `TestCardActionConflictTreatedAsResolved` (409 absorbed); card refresh not implemented | one effective resolve | **partial** |
+| L2.3 | Deny forwards the decision upstream (including free-text reason from the card form) | `card.TestBuildCardWrapsFreeTextOptionsInForm`, `TestParseCardActionReadsFormValue`, `bridge.TestCardActionForwardsFreeTextReasonFromForm` **+ live basic**: `option_indices [1]`, agent saw `tool_result denied` | `reason_0` forwarded as `answers[0].text`; read-only card shows reason | **done (T + live basic)** |
+| L2.4 | Question cards render single, multi and free-text forms | `card.TestBuildCardUsesJSON2AndCallbackButtons`, `TestBuildCardWrapsFreeTextOptionsInForm`, `TestParseCardActionReadsFormValue` | buttons + form container with `reason_<q>` input and submit buttons | **done (T)** |
+| L2.5 | Answering in the upstream dashboard first leaves the card read-only | `bridge.TestDashboardAnswerRefreshesCardAndOldClickIsReadOnly`, `chat.TestUpdateCardPatchesMessageContent` **+ live**: resolved `int_agrijyh4ev3jfc2vhcptx53nhe` via Omnara API; reconciler 16:46:34Z logged `interaction card closed state=resolved` for card `om_x100b7d75452a9130b2db0f053594699` | PATCH card update succeeded, stale click returns read-only card | **done (T + live)** |
+| L2.6 | Canceled interaction closes the card | `bridge.TestCanceledInteractionClosesCardReadOnly` | cached card PATCHed read-only with `已取消（只读）`, store state `canceled` | **done (T)** |
+| L2.7 | Double click resolves once; the second attempt gets 409 and a refresh | `TestCardActionConflictTreatedAsResolved`, `TestDashboardAnswerRefreshesCardAndOldClickIsReadOnly` | first resolve only; 409 refreshes state and returns read-only card | **done (T)** |
 | L2.8 | Non-operator clicks are rejected | `TestCardActionResolvesAndRefusesNonOperator` | `ErrNotOperator`, no upstream call | **done** |
 
 ## L3 — profiles and files
@@ -69,8 +69,8 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | ID | Claim | How | Evidence | State |
 | -- | ----- | --- | -------- | ----- |
 | L5.1 | Logs never contain tokens or secrets | `redact.TestHandlerRedactsMessageAndAttrs`, `cmd/relay.TestNewLoggerRedactsSecrets` | scan of log output | **done** |
-| L5.2 | Only allowlisted users can resolve interactions | T | rejection path covered | pending |
-| L5.3 | Resolution actor records the clicking user | T + E | upstream actor id | pending |
+| L5.2 | Only allowlisted users can resolve interactions | `bridge.TestCardActionResolvesAndRefusesNonOperator` | non-operator gets `ErrNotOperator`, no upstream resolve | **done (T)** |
+| L5.3 | Resolution actor records the clicking user | `bridge.TestCardActionRecordsOperatorAsActor` **+ live**: pod log `interaction resolved from chat … operator=ou_9bb4c8d42868e79251badc3b2f654757` | upstream actor tenant=`chat-tenant` user=clicking operator | **done (T + live)** |
 | L5.4 | `/healthz` and `/readyz` behave; every other path 404s | `cmd/relay.TestProbeEndpoints` | status codes | **done** |
 | L5.5 | Container runs non-root with a read-only root filesystem | manifest sets `runAsNonRoot`, read-only rootfs, dropped caps; image job confirms `nonroot:nonroot`; live pod `securityContext` shows `runAsNonRoot:true, runAsUser:65532, allowPrivilegeEscalation:false, readOnlyRootFilesystem:true, capabilities.drop:[ALL]` | pod spec | **done (manifest + image + cluster)** |
 
@@ -80,7 +80,7 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | -- | ----- | --- | -------- | ----- |
 | L6.1 | CI builds a static binary (`CGO_ENABLED=0`) | CI job `test` | `static binary confirmed` | **done** |
 | L6.1b | Shipped image is distroless, shell-less and non-root, and its binary fails closed on missing configuration | CI job `image` | `no shell in image`, `image user: nonroot:nonroot`, expected config error | **done** |
-| L6.2 | Image and manifest are shipped in one commit, digest pinned | image digest `sha256:a4a2efd8…` pinned in `deploy/kustomization.yaml`; manifests published as an Flux OCI artifact | digest + artifact digest | **done** |
+| L6.2 | Image and manifest are shipped in one commit, digest pinned | image digest `sha256:83e06216…` pinned in `deploy/kustomization.yaml`; manifests published as an Flux OCI artifact `sha256:3061f94d…` | digest + artifact digest | **done** |
 | L6.3 | Deployment reaches Ready and stays up 24h without intervention | M | uptime + restart count | pending |
 | L6.4 | Rollback by digest succeeds and the probe turns green | Drill succeeded: pinned sha-tagged artifact `05cb6ae1` (image `e4637f6f`) -> Flux `ReconciliationSucceeded`, pod running the old image `e4637f6f`; restored to `d8b982ac` (image `777ad0c0`) afterwards | digest swap + probe | **done** |
 
@@ -88,7 +88,7 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 
 | ID | Script | State |
 | -- | ------ | ----- |
-| U1 | Mention the bot in the test group, get an answer | pending |
+| U1 | Mention the bot in the test group, get an answer | **done** — live runs 1/2 above (user mention `om_x100b7d03ba9604b4b1d0a36ba7e6f12` -> agent launched -> bot reply) |
 | U2 | Reply in the same thread, confirm it is the same conversation | pending |
 | U3 | Trigger an approval, deny it with a reason, confirm the agent acknowledges | pending |
 
@@ -173,3 +173,18 @@ Deployment: image `sha256:cc652861…`, Flux artifact digest `b5d17fb8…` (k8s-
 | agent text reply | event 45 model output delivered as `om_x100b7d0aa390e4a4b310c88926c0d7c` |
 
 Evidence query used: Feishu `GET /open-apis/im/v1/messages?container_id_type=chat&container_id=oc_14bbd8ab6cb93d0b9ad6b2a5790b6dec` and Omnara `GET /agents/{id}/events?after_sequence=N`. Limits enforced in code: inbound 20 files / 10 MiB each / 24 MiB combined; outbound artifacts 30 MiB, `file_type=stream`.
+
+
+## Live run 5 — card form + dashboard refresh (2026-12-17 16:25–16:50 UTC)
+
+Deployment: image `sha256:83e06216…`, artifact `sha256:3061f94d…` (auto-pinned by `scripts/release_pin.py`: app PR #60, k8s-platform PR #128); pod started 16:36:33Z, restarts=0.
+
+| Step | Evidence |
+| prompt (user) | text message `om_x100b7d75472fcca0b325a2d367dd0ad`: ask run_command hostname |
+| open interaction | `int_agrijyh4ev3jfc2vhcptx53nhe` (`run_command`, permission) |
+| form card sent | 16:41:34Z pod log `interaction card sent` -> `om_x100b7d75452a9130b2db0f053594699` (card JSON 2.0 with `form` + `reason_0` input) |
+| dashboard-equivalent answer | `POST /agents/…/interactions/int_agrijyh…/resolve` -> HTTP 200 `resolved` with owner actor `ou_9bb4…` |
+| reconciler refreshed card | 16:46:34Z pod log `interaction card closed interaction_id=int_agrijyh4ev3jfc2vhcptx53nhe state=resolved chat_message_id=om_x100b7d75452a9130b2db0f053594699` (PATCH succeeded) |
+| startup stale-card sweep | 16:36:33–37Z pod restart reconcile closed 4 previously resolved cards: `int_agrigjxaxzyllix6ey4qvgfp5a`, `int_agrigtbm3j3nfbamx7j6gnlejy`, `int_agriiupcez5b3ngvdcwnlpgbwa`, `int_agriivzrmj4o5jx5qybnge5rau` |
+
+Note: Feishu's message-history API returns a generic preview for interactive messages, so card verification used the Omnara interaction state plus relay logs (which log only after the PATCH succeeds).

@@ -80,6 +80,16 @@ tag existed, older manifest digests were garbage-collected and returned
   the image/file live tests). If uploads fail with `234005`/permission errors, update the
   app version and re-check the bot scope before debugging the relay.
 
+## Interaction cards
+
+- Cards are JSON 2.0. Questions with an `allows_text` option use a `form` container with
+  an optional `reason_<q>` input; the callback's `form_value` becomes the answer text.
+- Resolving a card returns a read-only replacement (`card.type: raw`). A `409` conflict
+  refreshes from all interaction states and returns read-only. Reconcile closes cached
+  cards whose upstream state is resolved/canceled via
+  `PATCH /open-apis/im/v1/messages/{message_id}` (`UpdateCard`).
+- Startup reconcile closes stale cards left over from before the restart.
+
 ## Profiles
 
 - Default launch profile comes from repository secret `UPSTREAM_PROFILE_ID`.
