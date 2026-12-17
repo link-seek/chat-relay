@@ -135,6 +135,19 @@ func TestRunStreamRepliesAndAdvancesCursor(t *testing.T) {
 	}()
 
 	waitForOutbox(t, b, 1)
+	// The second frame (sequence 8, empty text) must be consumed before we stop, or the
+	// cursor assertion races the stream worker.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		seq, err := b.store.Cursor(context.Background(), agentID)
+		if err != nil {
+			t.Fatalf("cursor: %v", err)
+		}
+		if seq >= 8 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	cancel()
 	<-done
 	if _, err := b.FlushOutbox(context.Background()); err != nil {
