@@ -56,8 +56,8 @@ A **conversation key** identifies where a person is talking, and maps to exactly
 
 | Chat shape | Conversation key |
 | ---------- | ---------------- |
-| Group message that mentions the bot | `chat:<chat_id>:thread:<root_message_id>` — the thread root, so replies stay on one agent |
-| Group message replying in an existing thread | same key as the thread root |
+| Group message in a threaded (topic) chat | `chat:<chat_id>:thread:<root_message_id>` |
+| Group message in a plain chat | `chat:<chat_id>` — one agent per group; a per-message key would launch a new agent for every mention (and exhaust machine pools) |
 | Direct message | `dm:<chat_id>` |
 | Slash-style command in a conversation | same key as that conversation |
 
