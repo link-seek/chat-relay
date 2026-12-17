@@ -15,22 +15,25 @@ import (
 )
 
 type fakeAgents struct {
-	mu            sync.Mutex
-	launches      []upstream.LaunchRequest
-	inputs        []string
-	inputKeys     []string
-	launchCalls   int
-	inputCalls    int
-	launchErr     error
-	inputErr      error
-	inputsFiles   [][]upstream.InputFile
-	interactions  []upstream.Interaction
-	openErr       error
-	resolves      []string
-	resolveErr    error
-	artifacts     map[string]upstream.ArtifactFile
-	artifactErr   error
-	artifactCalls []string
+	mu              sync.Mutex
+	launches        []upstream.LaunchRequest
+	inputs          []string
+	inputKeys       []string
+	launchCalls     int
+	inputCalls      int
+	launchErr       error
+	inputErr        error
+	inputsFiles     [][]upstream.InputFile
+	interactions    []upstream.Interaction
+	allInteractions []upstream.Interaction
+	allErr          error
+	openErr         error
+	resolves        []string
+	resolvedAnswers []upstream.Answer
+	resolveErr      error
+	artifacts       map[string]upstream.ArtifactFile
+	artifactErr     error
+	artifactCalls   []string
 }
 
 func (f *fakeAgents) Launch(_ context.Context, req upstream.LaunchRequest) (upstream.Agent, error) {
@@ -50,10 +53,23 @@ func (f *fakeAgents) OpenInteractions(_ context.Context, _ string) ([]upstream.I
 	return f.interactions, f.openErr
 }
 
+func (f *fakeAgents) AllInteractions(_ context.Context, _ string) ([]upstream.Interaction, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.allErr != nil {
+		return nil, f.allErr
+	}
+	if f.allInteractions != nil {
+		return f.allInteractions, nil
+	}
+	return f.interactions, nil
+}
+
 func (f *fakeAgents) Resolve(_ context.Context, _, interactionID string, answers []upstream.Answer, _ upstream.Actor) (upstream.Interaction, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.resolves = append(f.resolves, interactionID)
+	f.resolvedAnswers = append(f.resolvedAnswers, answers...)
 	if f.resolveErr != nil {
 		return upstream.Interaction{}, f.resolveErr
 	}
@@ -91,6 +107,12 @@ type fakeSender struct {
 	cards     []string
 	cardChats []string
 	files     []sentFile
+	updates   []cardUpdate
+}
+
+type cardUpdate struct {
+	MessageID string
+	CardJSON  string
 }
 
 type sentFile struct {
@@ -119,6 +141,19 @@ func (f *fakeSender) SendCard(_ context.Context, chatID, cardJSON, _ string) (st
 	f.cards = append(f.cards, cardJSON)
 	f.cardChats = append(f.cardChats, chatID)
 	return "om-card-1", nil
+}
+
+func (f *fakeSender) UpdateCard(_ context.Context, messageID, cardJSON string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updates = append(f.updates, cardUpdate{MessageID: messageID, CardJSON: cardJSON})
+	return nil
+}
+
+func (f *fakeSender) Updates() []cardUpdate {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]cardUpdate(nil), f.updates...)
 }
 
 func (f *fakeSender) SendText(_ context.Context, chatID, text, _ string) (string, error) {

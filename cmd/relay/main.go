@@ -122,17 +122,25 @@ func run() error {
 				logger.Warn("unsupported card action", "error", err)
 				return nil, nil
 			}
-			if err := relay.HandleCardAction(ctx, action); err != nil {
+			cardJSON, err := relay.HandleCardActionCard(ctx, action)
+			if err != nil {
 				if errors.Is(err, bridge.ErrNotOperator) {
 					return &larkcallback.CardActionTriggerResponse{
 						Toast: &larkcallback.Toast{Type: "warning", Content: "Only the configured operators can answer this."},
 					}, nil
 				}
 				logger.Error("card action failed", "error", err)
+				return &larkcallback.CardActionTriggerResponse{
+					Toast: &larkcallback.Toast{Type: "warning", Content: "Could not update this interaction."},
+				}, nil
 			}
-			return &larkcallback.CardActionTriggerResponse{
+			response := &larkcallback.CardActionTriggerResponse{
 				Toast: &larkcallback.Toast{Type: "success", Content: "Sent."},
-			}, nil
+			}
+			if cardJSON != "" {
+				response.Card = &larkcallback.Card{Type: "raw", Data: json.RawMessage(cardJSON)}
+			}
+			return response, nil
 		},
 	}
 
