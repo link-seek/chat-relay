@@ -191,7 +191,7 @@ func TestOpenInteractionsParsesForm(t *testing.T) {
 	if !req.Questions[0].Options[1].AllowsText {
 		t.Fatalf("deny must allow text")
 	}
-	if !strings.Contains(got.query, "state=open") {
+	if !strings.Contains(got.query, "state=open") || !strings.Contains(got.query, "include_subagents=true") {
 		t.Fatalf("query = %q", got.query)
 	}
 }

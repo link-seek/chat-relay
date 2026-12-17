@@ -48,11 +48,11 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 
 | ID | Claim | How | Evidence | State |
 | -- | ----- | --- | -------- | ----- |
-| L3.1 | Multiple profiles produce a selection card, launch waits for the choice | `bridge.TestProfileSelectionCardThenLaunch` | launch happens after selection | **T done**, E pending |
+| L3.1 | Multiple profiles produce a selection card, launch waits for the choice | `bridge.TestProfileSelectionCardThenLaunch`, `bridge.TestProfileSelectionDefersAttachmentDownload`, `config.TestParseProfiles` | launch happens after selection; enable in cluster with `UPSTREAM_PROFILES` secret | **T done**, E pending |
 | L3.2 | Selection expires and a late click is rejected | `bridge.TestProfileSelectionExpires` | `ErrSelectionExpired`, no launch | **done** |
-| L3.3 | Agent artifacts are sent as file messages | T + E | file key + message id | pending |
-| L3.4 | User-sent files and images reach the agent | T + E | upload + input blocks | pending |
-| L3.5 | Subagent interactions are routed to the parent conversation | `bridge.TestReconcileUsesInteractionAgentForSubagentCard` | card carries the subagent's own `agent_id` | **T done**, E pending |
+| L3.3 | Agent artifacts are sent as file messages | `bridge.TestReplyArtifactQueuesAndSendsFile`, `bridge.TestStreamArtifactRepliesWithFile`, `chat.TestSendFileUploadsAndPostsFileMessage`, `upstream.TestDownloadArtifactFetchesMetadataAndContent` **+ live**: overflow artifact `art_agriixgznn7mvenfca6wv6ilii` → file message `om_x100b7d0aa3c0acb8b1b81375f759597` (`file_v3_0018f_c12d…`); input artifact `art_betdkljfafa7lousci2qtbt2lu` → `om_x100b7d0af14ba8a0b4b03a9c279caf4` | file key + message id | **done (T + live)** |
+| L3.4 | User-sent files and images reach the agent | `chat.TestParseMessageEventFileAndImage`, `chat.TestDownloadMessageResource`, `bridge.TestInboundAttachmentsReachLaunchAndInput`, `upstream.TestLaunchWithFilesSendsMediaBlocks` **+ live**: image `om_x100b7d0af01f54a0b130362916ab9b1` → `agent_input` seq 20 `media_ref art_betdkljfafa7lousci2qtbt2lu`; txt file `om_x100b7d0a96ce0ca4b3ec585fb553264` → seq 30 `media_ref art_thpqnwfakjdf7ca7ns7ojhefam`, agent read contents in seq 33 | upload + input blocks | **done (T + live)** |
+| L3.5 | Subagent interactions are routed to the parent conversation | `bridge.TestReconcileUsesInteractionAgentForSubagentCard` | card carries the subagent's own `agent_id`; `upstream.TestOpenInteractionsParsesForm` asserts `include_subagents=true` | **T done**, E pending |
 
 ## L4 — reliability
 
@@ -72,7 +72,7 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | L5.2 | Only allowlisted users can resolve interactions | T | rejection path covered | pending |
 | L5.3 | Resolution actor records the clicking user | T + E | upstream actor id | pending |
 | L5.4 | `/healthz` and `/readyz` behave; every other path 404s | `cmd/relay.TestProbeEndpoints` | status codes | **done** |
-| L5.5 | Container runs non-root with a read-only root filesystem | manifest sets `runAsNonRoot`, read-only rootfs, dropped caps; image job confirms `nonroot:nonroot` | pod spec | **partial** (cluster unverified) |
+| L5.5 | Container runs non-root with a read-only root filesystem | manifest sets `runAsNonRoot`, read-only rootfs, dropped caps; image job confirms `nonroot:nonroot`; live pod `securityContext` shows `runAsNonRoot:true, runAsUser:65532, allowPrivilegeEscalation:false, readOnlyRootFilesystem:true, capabilities.drop:[ALL]` | pod spec | **done (manifest + image + cluster)** |
 
 ## L6 — delivery
 
@@ -159,3 +159,17 @@ Consequence for the runbook: roll back to a **tagged** artifact digest, never to
 | restore | k8s-platform PR #125 -> digest `d8b982ac` (L3 build, image `777ad0c0`); pod returns and stays Ready |
 
 Only sha-tagged artifact digests are valid rollback targets (`latest`-only digests are garbage-collected).
+
+
+## Live run 4 — bidirectional files (2026-12-17 14:00–14:25 UTC)
+
+Deployment: image `sha256:cc652861…`, Flux artifact digest `b5d17fb8…` (k8s-platform PR #126), pod Running restarts=0.
+
+| Step | Evidence |
+| inbound image (user) | message `om_x100b7d0af01f54a0b130362916ab9b1` (`msg_type=image`) -> Omnara event 20 `agent_input` with `media_ref art_betdkljfafa7lousci2qtbt2lu` |
+| inbound image artifact outbound | Omnara event 22 `tool_result` `media_ref` -> relay posted file message `om_x100b7d0af14ba8a0b4b03a9c279caf4` (`file_key file_v3_0018f_a72b…`, name `img_v3_0218f_fa64…png`) |
+| inbound text file (user) | file message `om_x100b7d0a96ce0ca4b3ec585fb553264` -> Omnara event 30 `agent_input` `media_ref art_thpqnwfakjdf7ca7ns7ojhefam`; agent read contents in event 33 (`hello from chat relay file test`) |
+| agent-generated artifact | `web_fetch https://docs.omnara.com/llms.txt` (66,614 bytes) -> event 44 `tool_result` `media_ref art_agriixgznn7mvenfca6wv6ilii`; relay posted file message `om_x100b7d0aa3c0acb8b1b81375f759597` (`file_key file_v3_0018f_c12d…`, name `tool-result`) |
+| agent text reply | event 45 model output delivered as `om_x100b7d0aa390e4a4b310c88926c0d7c` |
+
+Evidence query used: Feishu `GET /open-apis/im/v1/messages?container_id_type=chat&container_id=oc_14bbd8ab6cb93d0b9ad6b2a5790b6dec` and Omnara `GET /agents/{id}/events?after_sequence=N`. Limits enforced in code: inbound 20 files / 10 MiB each / 24 MiB combined; outbound artifacts 30 MiB, `file_type=stream`.

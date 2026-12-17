@@ -44,7 +44,7 @@ The only listening socket is a probe server (`RELAY_HTTP_ADDR`) exposing `/healt
 | `internal/config` | Environment → typed struct. Fails fast, naming the missing key. |
 | `internal/store` | SQLite (pure-Go driver) schema and queries: conversation mapping, event dedup, SSE cursors, interaction cache, outbox. |
 | `internal/upstream` | Agent platform client: launch, inputs, event history, SSE stream, interactions list/resolve. |
-| `internal/chat` | Chat adapter: long-connection client, event → internal event, message/card/file sending, card callback normalization. |
+| `internal/chat` | Chat adapter: long-connection client, event → internal event (text/file/image), resource download, message/card/file sending, card callback normalization. |
 | `internal/bridge` | Orchestration. Owns routing and idempotency; depends on the two interfaces above, not on their vendor SDKs. |
 
 `internal/bridge` imports only small internal interfaces (`chat.Sender`, `upstream.Client`,
@@ -72,6 +72,26 @@ Rules:
    agent. `/stop` cancels the current turn. `/status` reports agent state and open
    interactions.
 
+### Profiles and attachments
+
+- Without `UPSTREAM_PROFILES` (or with a single entry), a new conversation launches with
+  `UPSTREAM_PROFILE_ID`. With `UPSTREAM_PROFILES=name=id,name=id` (>1 entry), the first
+  message is stored as a `pending_launches` row (1 hour TTL) and answered with a selection
+  card; an allowlisted operator's click launches the chosen profile. Attachments are
+  downloaded only after the choice.
+- Inbound `file` and `image` messages carry `file_key`/`image_key`. The bridge downloads
+  `GET /im/v1/messages/{message_id}/resources/{key}?type=file|image`, then sends each as a
+  `media` block (`media_type`, `filename`, base64 `data`) alongside any text. Limits:
+  20 files/input, 10 MiB/file, 24 MiB combined.
+- Agent timelines reference stored bytes with `{"type":"media_ref","artifact_id":"art_…"}`
+  blocks. The stream consumes `model_output` and `tool_result` media refs, queues a
+  `kind: "file"` outbox row, downloads artifact metadata + content (`GET
+  /agents/{id}/artifacts/{id}` and `/content`), uploads via `POST /im/v1/files`, and posts a
+  `file` message. Artifact cap is 30 MiB.
+- Open interactions are listed with `include_subagents=true`; each card stores the
+  interaction's own `agent_id` so a subagent approval resolves against the subagent while
+  the card and subsequent output remain in the parent conversation.
+
 ## Upstream contract
 
 Paths are relative to `UPSTREAM_BASE_URL` and the `orgs/{org}/projects/{project}` prefix.
@@ -79,11 +99,13 @@ Every request carries `Authorization: Bearer $UPSTREAM_API_TOKEN`.
 
 | Purpose | Request |
 | ------- | ------- |
-| Launch | `POST /agents` — body `{"profile": ID, "name": ..., "initial_input": {"content_blocks":[{"type":"text","text":...}], "actor":{...}}}`; header `Idempotency-Key`. `201` first success, `200` on replay with only the current agent. |
-| Send input | `POST /agents/{id}/inputs` — body `{"content_blocks":[{"type":"text","text":...}], "actor":{...}}`; header `Idempotency-Key`. `201` accepted, `409` on conflicting replay. |
+| Launch | `POST /agents` — body `{"profile": ID, "name": ..., "initial_input": {"content_blocks":[...],"actor":{...}}}`; header `Idempotency-Key`. `201` first success, `200` on replay with only the current agent. |
+| Send input | `POST /agents/{id}/inputs` — body `{"content_blocks":[...],"actor":{...}}`; header `Idempotency-Key`. `201` accepted, `409` on conflicting replay. |
+| Content blocks | Text: `{"type":"text","text":...}`. Attachment: `{"type":"media","media_type":"image/png","filename":"chart.png","data":"<base64>"}`. Upstream stores media as an artifact and the timeline exposes `{"type":"media_ref","artifact_id":"art_…"}`. |
 | History | `GET /agents/{id}/events?after_sequence=N&limit=100` |
 | Stream | `GET /agents/{id}/events/stream?stream_deltas=true` with `Last-Event-ID` for resume |
-| Interactions | `GET /agents/{id}/interactions?state=open` (form in `request`) |
+| Artifacts | `GET /agents/{id}/artifacts/{artifact_id}` (metadata) and `GET /agents/{id}/artifacts/{artifact_id}/content` (immutable bytes) |
+| Interactions | `GET /agents/{id}/interactions?state=open&include_subagents=true` (form in `request`) |
 | Resolve | `POST /agents/{id}/interactions/{iid}/resolve` — body `{"answers":[{"option_indices":[...],"text":"..."}],"actor":{...}}` |
 
 ### Streaming semantics
@@ -145,10 +167,22 @@ CREATE TABLE cursors (
 CREATE TABLE outbox (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   conversation TEXT NOT NULL,
-  payload     TEXT NOT NULL,             -- serialized chat request
+  payload     TEXT NOT NULL,             -- text send or artifact file send (kind=file)
   state       TEXT NOT NULL,             -- pending | sent | failed
   attempts    INTEGER NOT NULL DEFAULT 0,
   next_at     INTEGER NOT NULL
+);
+
+CREATE TABLE pending_launches (
+  conversation TEXT PRIMARY KEY,
+  chat_id      TEXT NOT NULL,
+  text         TEXT NOT NULL,
+  actor_tenant TEXT NOT NULL,
+  actor_user   TEXT NOT NULL,
+  event_id     TEXT NOT NULL,
+  message_id   TEXT NOT NULL DEFAULT '', -- source message for deferred attachment download
+  attachments  TEXT NOT NULL DEFAULT '[]',
+  expires_at   INTEGER NOT NULL
 );
 ```
 
@@ -158,11 +192,13 @@ exponential backoff.
 
 ## Flows
 
-**Inbound message.** Event arrives → dedupe by `event_id` → parse mentions/thread →
-compute conversation key → look up binding → launch or post input → record cursor → ack.
+**Inbound message.** Event arrives → dedupe by `event_id` → parse mentions/thread and
+attachments → compute conversation key → look up binding → download attachments → launch
+or post input with text/media blocks → record cursor → ack.
 
 **Outbound stream.** One goroutine per bound agent keeps a SSE connection. `model_output`
-text is appended to the outbox for that conversation; the outbox worker posts it and
+text is appended to the outbox for that conversation; `media_ref` blocks on `model_output`
+and `tool_result` queue file rows; the outbox worker downloads/upload/posts them and
 records the chat message id. `tool_call_update` with `interaction_update` triggers a
 reconcile pass for that agent rather than trusting the frame.
 
@@ -217,7 +253,9 @@ orchestrator restart the pod — a partially alive relay is worse than a restart
 - `internal/upstream`: `httptest` server asserting method, path, idempotency header, body
   shape; SSE parser tests over a scripted stream, including resume headers.
 - `internal/chat`: event parsing from recorded fixtures; card JSON snapshot tests.
-- `internal/bridge`: table-driven routing tests with fake sender/client/store.
+- `internal/bridge`: table-driven routing tests with fake sender/client/store, including
+  inbound attachment launch/input, deferred profile-choice download, artifact file outbox
+  delivery and stream media_ref handling.
 - Everything runs offline; CI sets `CGO_ENABLED=0` to prove the static build.
 
 ## Deploy
@@ -237,7 +275,8 @@ defined by the upstream API).
 
 1. Thread roots: some group types have no thread concept; the fallback key is the
    conversation alone, which means one agent per group. Acceptable for now.
-2. File/attachment support lands in M3; size and type limits must be probed against the
-   chat API before coding.
+2. Attachments are sent as generic `stream` file messages (not inline image messages) and
+   are capped at 30 MiB by the chat platform; larger artifacts are dropped after outbox
+   retries are exhausted.
 3. Multi-replica scaling would require moving the store to a shared database and
    partitioning connections; explicitly out of scope.
