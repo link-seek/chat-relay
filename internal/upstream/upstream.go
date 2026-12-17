@@ -40,10 +40,14 @@ type Event struct {
 	Blocks   []TextBlock `json:"content_blocks"`
 }
 
-// Text concatenates the text blocks of an event.
+// Text concatenates the visible text blocks of an event. Reasoning and tool-call blocks
+// are model-internal and must never be delivered to a chat.
 func (e Event) Text() string {
 	var b strings.Builder
 	for _, blk := range e.Blocks {
+		if blk.Type != "text" {
+			continue
+		}
 		b.WriteString(blk.Text)
 	}
 	return b.String()
