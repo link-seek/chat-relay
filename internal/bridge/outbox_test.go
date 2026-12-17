@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -179,5 +180,38 @@ func TestChatIDFromKey(t *testing.T) {
 	}
 	if id, ok := chat.ChatIDFromKey("chat:oc-1:thread:om-1"); !ok || id != "oc-1" {
 		t.Fatalf("thread = %q,%v", id, ok)
+	}
+}
+
+func TestReplySplitsLongTextIntoBoundedChunks(t *testing.T) {
+	ctx := context.Background()
+	b, _, sender, _ := newTestBridge(t)
+	if err := b.HandleMessage(ctx, groupMessage("evt-long", "om-1")); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	agentID := "agt_launch:chat:oc-1:evt-long"
+	long := strings.Repeat("0123456789abcdef\n", 5000)
+	if len(long) <= chat.MaxTextBytes {
+		t.Fatalf("fixture too short: %d", len(long))
+	}
+	if err := b.Reply(ctx, agentID, long, "out:long"); err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := b.FlushOutbox(ctx); err != nil {
+			t.Fatalf("flush: %v", err)
+		}
+	}
+	_, texts := sender.Sent()
+	if len(texts) < 2 {
+		t.Fatalf("chunks sent = %d, want multiple", len(texts))
+	}
+	for i, chunk := range texts {
+		if len(chunk) > chat.MaxTextBytes {
+			t.Fatalf("chunk %d = %d bytes (>%d)", i, len(chunk), chat.MaxTextBytes)
+		}
+	}
+	if got := strings.Join(texts, ""); got != long {
+		t.Fatalf("reassembled long output differs (got %d bytes, want %d)", len(got), len(long))
 	}
 }
