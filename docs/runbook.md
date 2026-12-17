@@ -48,6 +48,29 @@ tag existed, older manifest digests were garbage-collected and returned
   The old value is replaced by a new SOPS revision; Flux re-decrypts.
 - Never rotate by hand-editing `secret.enc.yaml`.
 
+## Files and artifacts
+
+- Inbound `file` and `image` events are downloaded via
+  `GET /open-apis/im/v1/messages/{message_id}/resources/{file_key}?type=file|image` and
+  sent upstream as base64 `media` blocks. Limits: 20 files/input, 10 MiB/file, 24 MiB
+  combined; larger requests are rejected before calling upstream.
+- Timeline `media_ref` blocks on `model_output`/`tool_result` are queued in `outbox` as
+  `kind: "file"`. The worker fetches `GET /agents/{id}/artifacts/{id}` and `/content`,
+  uploads via `POST /open-apis/im/v1/files` (`file_type=stream`), then posts a `file`
+  message. Artifacts are capped at 30 MiB.
+- Feishu app permissions must include `im:resource` for upload/download (already used by
+  the image/file live tests). If uploads fail with `234005`/permission errors, update the
+  app version and re-check the bot scope before debugging the relay.
+
+## Profiles
+
+- Default launch profile comes from repository secret `UPSTREAM_PROFILE_ID`.
+- Multi-profile selection is opt-in: set repository secret `UPSTREAM_PROFILES` to
+  `name=profile_id,name=profile_id` (>1 entry), dispatch `secret-encrypt`, merge its PR,
+  and roll the pod (a new image digest or restart) so the env loads. New conversations
+  get a selection card (1 hour TTL); existing bindings are unchanged. The secret workflow
+  passes `UPSTREAM_PROFILES` through only when non-empty.
+
 ## Patrol
 
 Every 30 minutes an automation appends pod phase, restart count and Flux Ready state to
@@ -75,10 +98,15 @@ kubectl -n omnara logs deploy/chat-relay --tail=50
 | Flux: `MANIFEST_UNKNOWN` for a rollback digest | artifact only pushed `latest` | push immutable `sha-<commit>` tags (done); rollback only to tagged digests |
 | `kustomize build panic: number of previous names …` | fully SOPS-encrypted manifest (apiVersion/kind encrypted too) | encrypt only `data`/`stringData` |
 | `runAsNonRoot` container cannot write SQLite | volume owned by root | pod `fsGroup: 65532` |
+| File message not delivered (`outbox message dropped`) | artifact missing/over 30 MiB or chat upload permission denied | inspect pod log; verify `im:resource`, artifact id/size, and Feishu upload error code |
+| Selection card never launches | click by non-operator or TTL expired | only `RELAY_OPERATOR_IDS` may click; card TTL is 1h |
 
 ## Limits worth knowing
 
 - `machine pool` capacity is finite; every launch consumes a slot until archived.
-- Card selection pending launches expire after 1 hour.
+- Card selection pending launches expire after 1 hour; attachments defer download until
+  the choice and are limited to 10 MiB/file / 24 MiB combined / 20 files.
+- Agent artifacts are delivered as file messages, capped at 30 MiB; metadata + bytes are
+  re-fetched from immutable artifact ids on each outbox attempt.
 - Reconciler runs every 5 minutes; stream hints are not trusted as source of truth.
 - Outbox retries cap at 5 attempts / 5 minute backoff.
