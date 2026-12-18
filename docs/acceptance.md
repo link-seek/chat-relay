@@ -81,7 +81,7 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | L6.1 | CI builds a static binary (`CGO_ENABLED=0`) | CI job `test` | `static binary confirmed` | **done** |
 | L6.1b | Shipped image is distroless, shell-less and non-root, and its binary fails closed on missing configuration | CI job `image` | `no shell in image`, `image user: nonroot:nonroot`, expected config error | **done** |
 | L6.2 | Image and manifest are shipped in one commit, digest pinned | image digest `sha256:83e06216…` pinned in `deploy/kustomization.yaml`; manifests published as an Flux OCI artifact `sha256:3061f94d…` | digest + artifact digest | **done** |
-| L6.3 | Deployment reaches Ready and stays up 24h without intervention | M | uptime + restart count | pending |
+| L6.3 | Deployment reaches Ready and stays up 24h without intervention | M | **done**: Pod `chat-relay-54c68d5c98-9jh5z` created 2026-12-17T16:36:32Z, `Ready=True` since 16:36:44Z, container `startedAt=16:36:33Z`, `restarts=0` through 2026-12-18T17:00Z (>24h); Deployment `availableReplicas=1` since 16:36:44Z; 42 patrol samples from 20:29Z–16:59Z all `Running restarts=0` + `flux:True ReconciliationSucceeded` (earlier patrol lines were lost to workspace cleanup; no revision/image change occurred) | **done** |
 | L6.4 | Rollback by digest succeeds and the probe turns green | Drill succeeded: pinned sha-tagged artifact `05cb6ae1` (image `e4637f6f`) -> Flux `ReconciliationSucceeded`, pod running the old image `e4637f6f`; restored to `d8b982ac` (image `777ad0c0`) afterwards | digest swap + probe | **done** |
 
 ## Real-tenant acceptance (human)
@@ -200,3 +200,17 @@ Note: Feishu's message-history API returns a generic preview for interactive mes
 | agent acknowledged | event 57 model output: `命令再次被拒绝，拒绝理由是：“测试：不要在测试环境执行”…` |
 
 This closes L2.3/L2.4 live free-text form and U3. The first attempt in the same DM (interaction `int_agrinvaavnzllkktm5o7aruxnq`) had no reason text and the agent still stopped correctly; the second attempt proves the input is forwarded verbatim.
+
+## 24h stability result (2026-12-18 17:00 UTC)
+
+Final image `sha256:83e06216…`, Flux artifact `sha256:3061f94d…` (applied 2026-12-17 ~16:36Z).
+
+| Check | Evidence |
+| pod continuity | `chat-relay-54c68d5c98-9jh5z` created `2026-12-17T16:36:32Z`; container `startedAt=2026-12-17T16:36:33Z`; `restartCount=0` at `2026-12-18T17:00:30Z` (24h23m) |
+| pod readiness | `Ready=True` / `ContainersReady=True` since `2026-12-17T16:36:44Z`; `PodScheduled=True` |
+| deployment | `readyReplicas=1`, `availableReplicas=1`, `updatedReplicas=1`, observed generation 12/12 |
+| Flux | current `Ready=True ReconciliationSucceeded`, applied `sha256:3061f94d…`; 42 consecutive patrol samples `20:29Z–16:59Z` all `flux:True ReconciliationSucceeded` |
+| restarts / anomalies | max restarts over samples = 0; non-green samples = 0 |
+| patrol gap | `/root/chat-relay-patrol.log` was truncated by workspace cleanup; the earliest surviving sample is 2026-12-17T20:29Z. Pod `startedAt`/Ready-condition timestamps cover the full 24h and prove continuity. |
+
+Conclusion: **L6.3 satisfied** — the deployment reached Ready and stayed up for more than 24 hours with zero container restarts and no Flux Ready fluctuation in the surviving samples.
