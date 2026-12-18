@@ -37,8 +37,8 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | -- | ----- | --- | -------- | ----- |
 | L2.1 | Permission card renders title, context and Allow/Deny | `card.TestBuildCardUsesJSON2AndCallbackButtons` **+ live**: card `om_x100b7d0e3d16b4acb171407a92a5845` clicked in Feishu | card payload | **done (T + live)** |
 | L2.2 | Allow resolves with option 0 and the agent continues | `TestCardActionResolvesAndRefusesNonOperator` **+ live**: resolve logged with `operator=ou_9bb4…`; agent ran `hostname` and replied | resolved state | **done (T + live)** |
-| L2.3 | Deny forwards the decision upstream (including free-text reason from the card form) | `card.TestBuildCardWrapsFreeTextOptionsInForm`, `TestParseCardActionReadsFormValue`, `bridge.TestCardActionForwardsFreeTextReasonFromForm` **+ live basic**: `option_indices [1]`, agent saw `tool_result denied` | `reason_0` forwarded as `answers[0].text`; read-only card shows reason | **done (T + live basic)** |
-| L2.4 | Question cards render single, multi and free-text forms | `card.TestBuildCardUsesJSON2AndCallbackButtons`, `TestBuildCardWrapsFreeTextOptionsInForm`, `TestParseCardActionReadsFormValue` | buttons + form container with `reason_<q>` input and submit buttons | **done (T)** |
+| L2.3 | Deny forwards the decision upstream (including free-text reason from the card form) | `card.TestBuildCardWrapsFreeTextOptionsInForm`, `TestParseCardActionReadsFormValue`, `bridge.TestCardActionForwardsFreeTextReasonFromForm` **+ live**: interaction `int_agriqcemwb5mjof5k4aouvxooi` resolution has `option_indices:[1], text:"测试：不要在测试环境执行"`; agent event 56 `tool_result` shows that reason and event 57 acknowledges it | `reason_0` forwarded as `answers[0].text`; read-only card shows reason | **done (T + live)** |
+| L2.4 | Question cards render single, multi and free-text forms | `card.TestBuildCardUsesJSON2AndCallbackButtons`, `TestBuildCardWrapsFreeTextOptionsInForm`, `TestParseCardActionReadsFormValue` **+ live**: operator confirmed the Deny card showed the reason input and it submitted with the click | buttons + form container with `reason_<q>` input and submit buttons | **done (T + live form)** |
 | L2.5 | Answering in the upstream dashboard first leaves the card read-only | `bridge.TestDashboardAnswerRefreshesCardAndOldClickIsReadOnly`, `chat.TestUpdateCardPatchesMessageContent` **+ live**: resolved `int_agrijyh4ev3jfc2vhcptx53nhe` via Omnara API; reconciler 16:46:34Z logged `interaction card closed state=resolved` for card `om_x100b7d75452a9130b2db0f053594699` | PATCH card update succeeded, stale click returns read-only card | **done (T + live)** |
 | L2.6 | Canceled interaction closes the card | `bridge.TestCanceledInteractionClosesCardReadOnly` | cached card PATCHed read-only with `已取消（只读）`, store state `canceled` | **done (T)** |
 | L2.7 | Double click resolves once; the second attempt gets 409 and a refresh | `TestCardActionConflictTreatedAsResolved`, `TestDashboardAnswerRefreshesCardAndOldClickIsReadOnly` | first resolve only; 409 refreshes state and returns read-only card | **done (T)** |
@@ -90,7 +90,7 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | -- | ------ | ----- |
 | U1 | Mention the bot in the test group, get an answer | **done** — live runs 1/2 above (user mention `om_x100b7d03ba9604b4b1d0a36ba7e6f12` -> agent launched -> bot reply) |
 | U2 | Reply in the same thread, confirm it is the same conversation | pending |
-| U3 | Trigger an approval, deny it with a reason, confirm the agent acknowledges | pending |
+| U3 | Trigger an approval, deny it with a reason, confirm the agent acknowledges | **done** — live run 6: interaction `int_agriqcemwb5mjof5k4aouvxooi`, reason `测试：不要在测试环境执行`, agent acknowledged in event 57 |
 
 Sign-off: a row moves to done only with the evidence column filled in the same PR or the
 release record.
@@ -188,3 +188,15 @@ Deployment: image `sha256:83e06216…`, artifact `sha256:3061f94d…` (auto-pinn
 | startup stale-card sweep | 16:36:33–37Z pod restart reconcile closed 4 previously resolved cards: `int_agrigjxaxzyllix6ey4qvgfp5a`, `int_agrigtbm3j3nfbamx7j6gnlejy`, `int_agriiupcez5b3ngvdcwnlpgbwa`, `int_agriivzrmj4o5jx5qybnge5rau` |
 
 Note: Feishu's message-history API returns a generic preview for interactive messages, so card verification used the Omnara interaction state plus relay logs (which log only after the PATCH succeeds).
+
+
+## Live run 6 — deny with reason (2026-12-18 07:23–08:25 UTC)
+
+| Step | Evidence |
+| approval requested | Omnara API input `live-denynote-2` -> open interaction `int_agriqcemwb5mjof5k4aouvxooi` (`run_command` / `hostname`) |
+| card sent | pod log `2026-12-18T07:26:35Z interaction card sent` -> `om_x100b7d7a4c61b4a8b4c56c4bff6e087` |
+| operator click | resolution: `answers[0] = {option_indices:[1], text:"测试：不要在测试环境执行"}`; log `interaction resolved from chat … operator=ou_9bb4…` |
+| agent saw the reason | event 56 `tool_result` structured_data `{"reason":"测试：不要在测试环境执行"}` |
+| agent acknowledged | event 57 model output: `命令再次被拒绝，拒绝理由是：“测试：不要在测试环境执行”…` |
+
+This closes L2.3/L2.4 live free-text form and U3. The first attempt in the same DM (interaction `int_agrinvaavnzllkktm5o7aruxnq`) had no reason text and the agent still stopped correctly; the second attempt proves the input is forwarded verbatim.
