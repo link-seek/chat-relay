@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -189,5 +190,42 @@ func TestSendTextParsesRetryAfter(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("calls = %d", calls)
+	}
+}
+
+func TestLongUUIDIsShortenedDeterministically(t *testing.T) {
+	var uuids []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/open-apis/auth/v3/tenant_access_token/internal" {
+			_, _ = w.Write([]byte(`{"code":0,"tenant_access_token":"t","expire":7200}`))
+			return
+		}
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		uuids = append(uuids, body["uuid"])
+		_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"message_id":"om-1"}}`))
+	}))
+	defer srv.Close()
+
+	api, err := NewAPI(APIOptions{Domain: srv.URL, AppID: "id", AppSecret: "s"})
+	if err != nil {
+		t.Fatalf("api: %v", err)
+	}
+	long := "profile:chat:oc_ab3971f97a2daf37393af6be337d690a:8b0b6b5e-1234-5678-9abc-def012345678"
+	for i := 0; i < 2; i++ {
+		if _, err := api.SendText(context.Background(), "oc-1", "hi", long); err != nil {
+			t.Fatalf("send: %v", err)
+		}
+	}
+	if len(uuids) != 2 {
+		t.Fatalf("uuids = %#v", uuids)
+	}
+	for _, uuid := range uuids {
+		if len(uuid) > 50 || !strings.HasPrefix(uuid, "u") {
+			t.Fatalf("normalized uuid = %q (len %d)", uuid, len(uuid))
+		}
+	}
+	if uuids[0] != uuids[1] {
+		t.Fatalf("idempotency key changed across retries: %q vs %q", uuids[0], uuids[1])
 	}
 }

@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -134,7 +135,7 @@ func (a *API) sendMessage(ctx context.Context, chatID, msgType, content, uuid st
 		"content":    content,
 	}
 	if uuid != "" {
-		body["uuid"] = uuid
+		body["uuid"] = normalizeUUID(uuid)
 	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -174,6 +175,17 @@ func (a *API) sendMessage(ctx context.Context, chatID, msgType, content, uuid st
 		}
 	}
 	return payload.Data.MessageID, nil
+}
+
+// normalizeUUID keeps platform idempotency keys within the 50-character field limit.
+// Long keys (for example profile:<conversation>:<event_id>) are replaced by a stable
+// SHA-256-derived key so retries keep the same idempotency.
+func normalizeUUID(uuid string) string {
+	if len(uuid) <= 50 {
+		return uuid
+	}
+	sum := sha256.Sum256([]byte(uuid))
+	return fmt.Sprintf("u%x", sum[:16])
 }
 
 // retryAfter reads the platform's backoff hint (seconds or HTTP date).
