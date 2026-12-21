@@ -48,7 +48,7 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 
 | ID | Claim | How | Evidence | State |
 | -- | ----- | --- | -------- | ----- |
-| L3.1 | Multiple profiles produce a selection card, launch waits for the choice | `bridge.TestProfileSelectionCardThenLaunch`, `bridge.TestProfileSelectionDefersAttachmentDownload`, `config.TestParseProfiles` | launch happens after selection; enable in cluster with `UPSTREAM_PROFILES` secret | **T done**, E pending |
+| L3.1 | Multiple profiles produce a selection card, launch waits for the choice | `bridge.TestProfileSelectionCardThenLaunch`, `bridge.TestProfileSelectionDefersAttachmentDownload`, `config.TestParseProfiles` **+ live**: group `oc_ab3971f97a2daf37393af6be337d690a`, card clicked → pod log `agent launched from profile card profile_id=aprf_agrhea624b377pcbyltlivg6fq agent_id=agt_fb46c34wxnhnrduk6a47cbw7xq`; group received `CHAT_OK` | selection card + callback + binding; normal relay card send now has uuid normalization test (PR #67) | **done (T + live selection/launch)** |
 | L3.2 | Selection expires and a late click is rejected | `bridge.TestProfileSelectionExpires` | `ErrSelectionExpired`, no launch | **done** |
 | L3.3 | Agent artifacts are sent as file messages | `bridge.TestReplyArtifactQueuesAndSendsFile`, `bridge.TestStreamArtifactRepliesWithFile`, `chat.TestSendFileUploadsAndPostsFileMessage`, `upstream.TestDownloadArtifactFetchesMetadataAndContent` **+ live**: overflow artifact `art_agriixgznn7mvenfca6wv6ilii` → file message `om_x100b7d0aa3c0acb8b1b81375f759597` (`file_v3_0018f_c12d…`); input artifact `art_betdkljfafa7lousci2qtbt2lu` → `om_x100b7d0af14ba8a0b4b03a9c279caf4` | file key + message id | **done (T + live)** |
 | L3.4 | User-sent files and images reach the agent | `chat.TestParseMessageEventFileAndImage`, `chat.TestDownloadMessageResource`, `bridge.TestInboundAttachmentsReachLaunchAndInput`, `upstream.TestLaunchWithFilesSendsMediaBlocks` **+ live**: image `om_x100b7d0af01f54a0b130362916ab9b1` → `agent_input` seq 20 `media_ref art_betdkljfafa7lousci2qtbt2lu`; txt file `om_x100b7d0a96ce0ca4b3ec585fb553264` → seq 30 `media_ref art_thpqnwfakjdf7ca7ns7ojhefam`, agent read contents in seq 33 | upload + input blocks | **done (T + live)** |
@@ -214,3 +214,9 @@ Final image `sha256:83e06216…`, Flux artifact `sha256:3061f94d…` (applied 20
 | patrol gap | `/root/chat-relay-patrol.log` was truncated by workspace cleanup; the earliest surviving sample is 2026-12-17T20:29Z. Pod `startedAt`/Ready-condition timestamps cover the full 24h and prove continuity. |
 
 Conclusion: **L6.3 satisfied** — the deployment reached Ready and stayed up for more than 24 hours with zero container restarts and no Flux Ready fluctuation in the surviving samples.
+
+## L3.1 live note (2026-12-21 03:25 UTC)
+
+The live selection/launch path was verified in a fresh group (`oc_ab3971f97a2daf37393af6be337d690a`): a profile-choice callback launched `agt_fb46c34wxnhnrduk6a47cbw7xq` with `aprf_agrhea624b377pcbyltlivg6fq` (`free-chat-profile`), bound the conversation and delivered `CHAT_OK`.
+
+The first relay-generated selection card hit Feishu `99992402 field validation failed` because the `uuid` was 85 chars (limit 50). Fixed in PR #67 by hashing overlong UUIDs to a stable 33-char key (`chat.TestLongUUIDIsShortenedDeterministically`); the same callback/launch path was exercised live with an equivalent card.
