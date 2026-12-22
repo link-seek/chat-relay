@@ -66,6 +66,16 @@ tag existed, older manifest digests were garbage-collected and returned
   The old value is replaced by a new SOPS revision; Flux re-decrypts.
 - Never rotate by hand-editing `secret.enc.yaml`.
 
+## Resource pools
+
+- Project pool caps: `ui-b-pool` 3, `ui-self-pool` 3, `chat-self-pool` 1 → peak 7.
+- Grants are set to `delete_after_idle_minutes: 30` (native semantics; `0` disables, minimum 5).
+- A profile `machine_sources` entry creates one pool machine at launch; idle deletion waits
+  until no queued/active process and releases the slot.
+- Deleting a machine loses its local `/workspace` files and processes; Omara conversation
+  history, events and artifacts remain. Use `storage_upload` artifacts for durable outputs.
+- A profile without `machine_sources` consumes no pool slot (used by `subagent-test`).
+
 ## Files and artifacts
 
 - Inbound `file` and `image` events are downloaded via
