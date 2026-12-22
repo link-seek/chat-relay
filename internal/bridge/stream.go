@@ -104,11 +104,13 @@ func (b *Bridge) consumeStream(ctx context.Context, agentID string, reader upstr
 						b.log.Error("reply failed", "agent_id", agentID, "error", err)
 					}
 				}
-			}
-			for _, artifactID := range event.ArtifactIDs() {
-				uuid := "art:" + artifactID + ":" + strconv.FormatInt(sequence, 10)
-				if err := b.ReplyArtifact(ctx, agentID, artifactID, uuid); err != nil {
-					b.log.Error("artifact reply failed", "agent_id", agentID, "artifact_id", artifactID, "error", err)
+				// Tool results are explicit actions: storage_upload/tool artifacts are
+				// delivered only through feishu_post_file, never auto-posted here.
+				for _, artifactID := range event.ArtifactIDs() {
+					uuid := "art:" + artifactID + ":" + strconv.FormatInt(sequence, 10)
+					if err := b.ReplyArtifact(ctx, agentID, artifactID, uuid); err != nil {
+						b.log.Error("artifact reply failed", "agent_id", agentID, "artifact_id", artifactID, "error", err)
+					}
 				}
 			}
 			if sequence > 0 {

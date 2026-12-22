@@ -264,3 +264,41 @@ func TestEmptyErrorAndDeltaFramesDoNotQueueOutbox(t *testing.T) {
 		t.Fatalf("sent = %#v, want only the real text block", sent)
 	}
 }
+
+func TestToolResultArtifactIsNotAutoSent(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	streamer := &fakeStreamer{script: [][]upstream.Frame{{
+		{Event: "tool_result", ID: "6", Data: `{"sequence":6,"event_kind":"tool_result","content_blocks":[{"type":"media_ref","artifact_id":"art_tool_result"}]}`},
+	}}}
+	b, sender := newStreamBridge(t, streamer, 10*time.Millisecond)
+	if err := b.HandleMessage(ctx, groupMessage("evt-tool-result", "om-1")); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	agentID := "agt_launch:chat:oc-1:evt-tool-result"
+	done := make(chan struct{})
+	go func() {
+		_ = b.RunStream(ctx, agentID)
+		close(done)
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		seq, err := b.store.Cursor(context.Background(), agentID)
+		if err != nil {
+			t.Fatalf("cursor: %v", err)
+		}
+		if seq >= 6 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if _, err := b.FlushOutbox(context.Background()); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	if files := sender.Files(); len(files) != 0 {
+		t.Fatalf("tool_result artifact auto-sent: %#v", files)
+	}
+}
