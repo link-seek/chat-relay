@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -203,4 +204,46 @@ func retryAfter(resp *http.Response) time.Duration {
 		}
 	}
 	return 0
+}
+
+// MessageThread returns the thread id of a sent message, used to bind a scheduled
+// thread before the first user reply.
+func (a *API) MessageThread(ctx context.Context, messageID string) (string, error) {
+	if messageID == "" {
+		return "", fmt.Errorf("chat api: message id is required")
+	}
+	token, err := a.TenantToken(ctx)
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		a.domain+"/open-apis/im/v1/messages/"+url.PathEscape(messageID), nil)
+	if err != nil {
+		return "", fmt.Errorf("chat api: build message request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("chat api: get message: %w", err)
+	}
+	defer resp.Body.Close()
+	var payload struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+		Data struct {
+			Items []struct {
+				ThreadID string `json:"thread_id"`
+			} `json:"items"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
+		return "", fmt.Errorf("chat api: decode message: %w", err)
+	}
+	if payload.Code != 0 {
+		return "", &Error{Status: resp.StatusCode, Code: payload.Code, Msg: payload.Msg}
+	}
+	if len(payload.Data.Items) == 0 || payload.Data.Items[0].ThreadID == "" {
+		return "", fmt.Errorf("chat api: message has no thread id")
+	}
+	return payload.Data.Items[0].ThreadID, nil
 }

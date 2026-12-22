@@ -229,3 +229,28 @@ func TestLongUUIDIsShortenedDeterministically(t *testing.T) {
 		t.Fatalf("idempotency key changed across retries: %q vs %q", uuids[0], uuids[1])
 	}
 }
+
+func TestMessageThread(t *testing.T) {
+	var path, auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/open-apis/auth/v3/tenant_access_token/internal" {
+			_, _ = w.Write([]byte(`{"code":0,"tenant_access_token":"t","expire":7200}`))
+			return
+		}
+		path = r.URL.Path
+		auth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"items":[{"thread_id":"omt_123"}]}}`))
+	}))
+	defer srv.Close()
+	api, err := NewAPI(APIOptions{Domain: srv.URL, AppID: "id", AppSecret: "s"})
+	if err != nil {
+		t.Fatalf("api: %v", err)
+	}
+	thread, err := api.MessageThread(context.Background(), "om-root")
+	if err != nil {
+		t.Fatalf("thread: %v", err)
+	}
+	if thread != "omt_123" || path != "/open-apis/im/v1/messages/om-root" || auth != "Bearer t" {
+		t.Fatalf("thread=%q path=%q auth=%q", thread, path, auth)
+	}
+}

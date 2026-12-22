@@ -72,3 +72,19 @@ func TestLoadBadInterval(t *testing.T) {
 		t.Fatalf("expected interval error, got %v", err)
 	}
 }
+
+func TestParseSchedules(t *testing.T) {
+	schedules, err := parseSchedules(`[{"name":"daily","chat_id":"oc-1","profile_id":"aprf_1","opening":"报告","task":"做日报","every":"24h"}]`)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(schedules) != 1 || schedules[0].Name != "daily" || schedules[0].Every != 24*time.Hour || schedules[0].ProfileID != "aprf_1" {
+		t.Fatalf("schedules = %#v", schedules)
+	}
+	if _, err := parseSchedules(`[{"name":"bad","chat_id":"c","profile_id":"p","task":"t","every":"nope"}]`); err == nil {
+		t.Fatal("expected invalid duration error")
+	}
+	if _, err := parseSchedules(`[{"name":"x","chat_id":"c","task":"t","every":"1h"}]`); err == nil {
+		t.Fatal("expected missing profile error")
+	}
+}

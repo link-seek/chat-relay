@@ -35,6 +35,11 @@ type Sender interface {
 	UpdateCard(ctx context.Context, messageID, cardJSON string) error
 }
 
+// ThreadReader resolves the thread id of a message used for scheduled threads.
+type ThreadReader interface {
+	MessageThread(ctx context.Context, messageID string) (string, error)
+}
+
 // FileDownloader fetches inbound message attachments from the chat platform.
 type FileDownloader interface {
 	DownloadMessageResource(ctx context.Context, messageID, fileKey, kind string) (chat.Resource, error)
@@ -58,6 +63,7 @@ type Options struct {
 	Agents    AgentClient
 	Sender    Sender
 	Files     FileDownloader
+	Threads   ThreadReader
 	Streamer  Streamer
 	ProfileID string
 	// Profiles enables the selection card when it has more than one entry. ProfileID
@@ -79,6 +85,7 @@ type Bridge struct {
 	agents         AgentClient
 	sender         Sender
 	files          FileDownloader
+	threads        ThreadReader
 	streamer       Streamer
 	profileID      string
 	profiles       []ProfileOption
@@ -108,6 +115,7 @@ func New(opts Options) (*Bridge, error) {
 		agents:         opts.Agents,
 		sender:         opts.Sender,
 		files:          opts.Files,
+		threads:        opts.Threads,
 		streamer:       opts.Streamer,
 		profileID:      opts.ProfileID,
 		profiles:       append([]ProfileOption(nil), opts.Profiles...),

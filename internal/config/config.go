@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -21,12 +22,24 @@ type Config struct {
 	// When it has more than one entry, an unknown conversation gets a selection card
 	// instead of launching with the default profile.
 	UpstreamProfiles []ProfileOption
+	// Schedules are optional scheduled threads ("RELAY_SCHEDULES" JSON).
+	Schedules []Schedule
 
 	DBPath            string
 	OperatorIDs       []string
 	HTTPAddr          string
 	ReconcileInterval time.Duration
 	LogLevel          string
+}
+
+// Schedule is one recurring thread/agent job.
+type Schedule struct {
+	Name      string
+	ChatID    string
+	ProfileID string
+	Opening   string
+	Task      string
+	Every     time.Duration
 }
 
 // ProfileOption is a named launch profile.
@@ -106,7 +119,55 @@ func load(get func(string) string) (*Config, error) {
 	}
 	cfg.UpstreamProfiles = profiles
 
+	schedules, err := parseSchedules(get("RELAY_SCHEDULES"))
+	if err != nil {
+		return nil, err
+	}
+	cfg.Schedules = schedules
+
 	return cfg, nil
+}
+
+// parseSchedules parses the optional RELAY_SCHEDULES JSON array.
+func parseSchedules(raw string) ([]Schedule, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var items []struct {
+		Name      string `json:"name"`
+		ChatID    string `json:"chat_id"`
+		ProfileID string `json:"profile_id"`
+		Opening   string `json:"opening"`
+		Task      string `json:"task"`
+		Every     string `json:"every"`
+	}
+	if err := json.Unmarshal([]byte(raw), &items); err != nil {
+		return nil, fmt.Errorf("RELAY_SCHEDULES: %w", err)
+	}
+	var out []Schedule
+	seen := map[string]bool{}
+	for i, item := range items {
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			name = fmt.Sprintf("schedule-%d", i+1)
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("RELAY_SCHEDULES: duplicate name %q", name)
+		}
+		seen[name] = true
+		if strings.TrimSpace(item.ChatID) == "" || strings.TrimSpace(item.ProfileID) == "" || strings.TrimSpace(item.Task) == "" {
+			return nil, fmt.Errorf("RELAY_SCHEDULES: %s needs chat_id, profile_id and task", name)
+		}
+		every, err := time.ParseDuration(strings.TrimSpace(item.Every))
+		if err != nil || every <= 0 {
+			return nil, fmt.Errorf("RELAY_SCHEDULES: %s has invalid every %q", name, item.Every)
+		}
+		out = append(out, Schedule{
+			Name: name, ChatID: strings.TrimSpace(item.ChatID), ProfileID: strings.TrimSpace(item.ProfileID),
+			Opening: item.Opening, Task: item.Task, Every: every,
+		})
+	}
+	return out, nil
 }
 
 // parseProfiles parses "name=id,name=id". Empty input yields nil.
