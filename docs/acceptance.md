@@ -296,7 +296,7 @@ Evidence:
 
 ## Current target image 24h
 
-Image `13c530ed…` started `2026-12-22T07:26:15Z`; current-image 24h summary scheduled `2026-12-23T07:30Z`. The earlier `8d51aa4f` build proved artifact claim dedupe; `13c530ed` removes the duplicate producer entirely.
+Image `d00c8f46…` started `2026-12-22T08:11:18Z` with a single default profile (`relay-tools`); current-image 24h summary scheduled `2026-12-23T08:30Z`. `13c530ed` removed the duplicate artifact producer; `d00c8f46` removes the test-profile selection card from new conversations.
 
 
 ## Live run 11 — single-path document delivery (2026-12-22 07:28 UTC)
