@@ -396,3 +396,28 @@ func TestReplyRoutesToBoundChat(t *testing.T) {
 		t.Fatalf("sent = %#v chats = %#v", sent, chats)
 	}
 }
+
+func TestReplyArtifactDoesNotDuplicate(t *testing.T) {
+	ctx := context.Background()
+	b, agents, sender, _ := newTestBridge(t)
+	agents.artifacts = map[string]upstream.ArtifactFile{
+		"art_dup": {Filename: "dup.txt", ContentType: "text/plain", Data: []byte("x")},
+	}
+	if err := b.HandleMessage(ctx, groupMessage("evt-dup", "om-dup")); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	agentID := "agt_launch:chat:oc-1:evt-dup"
+	if err := b.ReplyArtifact(ctx, agentID, "art_dup", "u1"); err != nil {
+		t.Fatalf("first: %v", err)
+	}
+	if err := b.ReplyArtifact(ctx, agentID, "art_dup", "u2"); err != nil {
+		t.Fatalf("second: %v", err)
+	}
+	if _, err := b.FlushOutbox(ctx); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	files := sender.Files()
+	if len(files) != 1 {
+		t.Fatalf("files = %#v", files)
+	}
+}

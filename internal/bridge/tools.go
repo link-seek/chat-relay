@@ -85,13 +85,25 @@ func (b *Bridge) processToolCall(ctx context.Context, call upstream.ToolCall) er
 			result.ContentBlocks = []upstream.Block{{Type: "text", Text: err.Error()}}
 			break
 		}
+		claimed, err := b.store.ClaimArtifact(ctx, chatID, artifactID)
+		if err != nil {
+			result.ContentBlocks = []upstream.Block{{Type: "text", Text: err.Error()}}
+			break
+		}
+		if !claimed {
+			result.Outcome = "succeeded"
+			result.ContentBlocks = []upstream.Block{{Type: "text", Text: "artifact already delivered"}}
+			break
+		}
 		artifact, err := b.agents.DownloadArtifact(ctx, call.AgentID, artifactID)
 		if err != nil {
+			_ = b.store.ReleaseArtifact(ctx, chatID, artifactID)
 			result.ContentBlocks = []upstream.Block{{Type: "text", Text: err.Error()}}
 			break
 		}
 		messageID, err := b.sender.SendFile(ctx, chatID, artifact.Filename, artifact.ContentType, artifact.Data, "tool:"+call.ID)
 		if err != nil {
+			_ = b.store.ReleaseArtifact(ctx, chatID, artifactID)
 			result.ContentBlocks = []upstream.Block{{Type: "text", Text: err.Error()}}
 			break
 		}

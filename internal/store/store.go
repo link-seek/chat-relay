@@ -103,6 +103,13 @@ CREATE TABLE IF NOT EXISTS outbox (
   next_at      INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS artifact_deliveries (
+  chat_id      TEXT NOT NULL,
+  artifact_id  TEXT NOT NULL,
+  created_at   INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, artifact_id)
+);
+
 CREATE TABLE IF NOT EXISTS pending_launches (
   conversation TEXT PRIMARY KEY,
   chat_id      TEXT NOT NULL,
@@ -484,6 +491,35 @@ func (s *Store) PendingLaunch(ctx context.Context, conversation string) (Pending
 func (s *Store) DeletePendingLaunch(ctx context.Context, conversation string) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM pending_launches WHERE conversation = ?`, conversation); err != nil {
 		return fmt.Errorf("delete pending launch: %w", err)
+	}
+	return nil
+}
+
+// ClaimArtifact reserves one artifact delivery per chat. It returns true only for the
+// first claim; concurrent stream/tool paths then cannot send the same file twice.
+func (s *Store) ClaimArtifact(ctx context.Context, chatID, artifactID string) (bool, error) {
+	if chatID == "" || artifactID == "" {
+		return false, nil
+	}
+	res, err := s.db.ExecContext(ctx,
+		`INSERT OR IGNORE INTO artifact_deliveries (chat_id, artifact_id, created_at) VALUES (?, ?, ?)`,
+		chatID, artifactID, time.Now().UTC().Unix())
+	if err != nil {
+		return false, fmt.Errorf("claim artifact: %w", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("claim artifact rows: %w", err)
+	}
+	return rows == 1, nil
+}
+
+// ReleaseArtifact clears a claim whose delivery failed, so a later event may retry.
+func (s *Store) ReleaseArtifact(ctx context.Context, chatID, artifactID string) error {
+	_, err := s.db.ExecContext(ctx,
+		`DELETE FROM artifact_deliveries WHERE chat_id = ? AND artifact_id = ?`, chatID, artifactID)
+	if err != nil {
+		return fmt.Errorf("release artifact: %w", err)
 	}
 	return nil
 }
