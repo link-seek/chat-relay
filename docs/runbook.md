@@ -66,6 +66,17 @@ tag existed, older manifest digests were garbage-collected and returned
   The old value is replaced by a new SOPS revision; Flux re-decrypts.
 - Never rotate by hand-editing `secret.enc.yaml`.
 
+
+## Relay-only tools and schedules
+
+- Tool worker polls `GET /tool-calls?state=ready&type=custom` every 10s and executes the
+  agent-bound `feishu_post_message`, `feishu_post_file` and `feishu_fetch_file` calls.
+  Results are submitted with the tool-call id; first result wins.
+- Profiles need the custom tools declared in their config. `relay-tools` is the trial
+  profile carrying them.
+- `RELAY_SCHEDULES` is an optional JSON array (`name`, `chat_id`, `profile_id`, `opening`,
+  `task`, `every`). Each run sends a topic root, resolves its thread id, launches the
+  profile and binds the thread. Empty means scheduler is idle.
 ## Resource pools
 
 - Project pool caps: `ui-b-pool` 3, `ui-self-pool` 3, `chat-self-pool` 1 → peak 7.
