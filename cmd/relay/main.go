@@ -80,12 +80,20 @@ func run() error {
 	for _, profile := range cfg.UpstreamProfiles {
 		profiles = append(profiles, bridge.ProfileOption{Name: profile.Name, ID: profile.ID})
 	}
+	var schedules []bridge.Schedule
+	for _, schedule := range cfg.Schedules {
+		schedules = append(schedules, bridge.Schedule{
+			Name: schedule.Name, ChatID: schedule.ChatID, ProfileID: schedule.ProfileID,
+			Opening: schedule.Opening, Task: schedule.Task, Every: schedule.Every,
+		})
+	}
 
 	relay, err := bridge.New(bridge.Options{
 		Store:             st,
 		Agents:            upstreamClient,
 		Sender:            chatAPI,
 		Files:             chatAPI,
+		Threads:           chatAPI,
 		Streamer:          upstreamClient,
 		ProfileID:         cfg.UpstreamProfileID,
 		Profiles:          profiles,
@@ -191,6 +199,13 @@ func run() error {
 			logger.Error("tool worker stopped", "error", err)
 		}
 	}()
+	schedulerDone := make(chan struct{})
+	go func() {
+		defer close(schedulerDone)
+		if err := relay.RunScheduler(ctx, schedules); err != nil && ctx.Err() == nil {
+			logger.Error("scheduler stopped", "error", err)
+		}
+	}()
 
 	connectorErr := make(chan error, 1)
 	go func() {
@@ -219,6 +234,7 @@ func run() error {
 	workers.wait()
 	<-outboxDone
 	<-toolDone
+	<-schedulerDone
 	return nil
 }
 
