@@ -76,7 +76,11 @@ tag existed, older manifest digests were garbage-collected and returned
   profile carrying them.
 - `RELAY_SCHEDULES` is an optional JSON array (`name`, `chat_id`, `profile_id`, `opening`,
   `task`, `every`). Each run sends a topic root, resolves its thread id, launches the
-  profile and binds the thread. Empty means scheduler is idle.
+  profile and binds the thread. Empty means scheduler is idle. Example:
+  ```json
+  [{"name":"daily","chat_id":"oc_...","profile_id":"aprf_...","opening":"日报","task":"生成日报","every":"24h"}]
+  ```
+  Set it as a repository secret, dispatch `secret-encrypt`, and roll the pod to load it.
 ## Resource pools
 
 - Project pool caps: `ui-b-pool` 3, `ui-self-pool` 3, `chat-self-pool` 1 → peak 7.
