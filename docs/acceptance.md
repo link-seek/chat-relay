@@ -253,7 +253,7 @@ This closes U2 and the live half of L3.5. The same run also proves the simulator
 | L7.1 | Agent can proactively send text to its bound Feishu conversation | `bridge.TestToolWorkerPostMessage`, `TestToolWorkerNoConversationFailsTool`, upstream tool-call test | live tool call `tcl_agrjx72kxn3hbbwx7lrhk7w2qu` (`feishu_post_message`) completed; Feishu message `om_x100b7dabf50088a4b1b3686fe511162` = `TOOL_WORKER_OK` | **done (T + live)** |
 | L7.2 | Agent can proactively send an artifact as a file | `bridge.TestToolWorkerPostFile` | live tool call `tcl_agrjyadpgf5zljnlgwpwkn5wq4` (`feishu_post_file`, artifact `art_agriixgznn7mvenfca6wv6ilii`) completed; file message `om_x100b7dab8e19eca0b0ae137ffa2edd1` | **done (T + live)** |
 | L7.3 | Agent can fetch a historical Feishu file by message/key | `bridge.TestToolWorkerFetchHistoryFile` | live tool call `tcl_agrjyakrzn3sxnc7gpl76vhtui` (`feishu_fetch_file`) completed; event 69 fetched `test-upload.txt`, event 72 read content | **done (T + live)** |
-| L7.4 | Scheduled threads (opening → profile launch → thread binding) | `config.TestParseSchedules`, `bridge.TestRunScheduleOnceLaunchesAndBinds`, `chat.TestMessageThread` | code + tests; no production schedule configured | **T done**, live pending |
+| L7.4 | Scheduled threads (opening → profile launch → thread binding) | `config.TestParseSchedules`, `bridge.TestRunScheduleOnceLaunchesAndBinds`, `chat.TestMessageThread` **+ live**: pod log `scheduled thread started schedule=schedule-smoke thread_id=omt_184f891e01cf5c86 agent_id=agt_x5tmeqg3ong5rmd6eq7lq5ir6m`; opening `om_x100b7d9453bff…`; agent event 3 `SCHEDULED_OK`; reply `om_x100b7d945363…` | live schedule via `RELAY_SCHEDULES` / profile `relay-tools` (`aprf_agrjx2…`) | **done (T + live)** |
 
 Live run 8 (2026-12-22 04:20–04:30 UTC), image `9017e6ba…`:
 - DM agent config `acfg_agrjx2n…` includes `feishu_post_message`, `feishu_post_file`, `feishu_fetch_file`.
@@ -262,3 +262,20 @@ Live run 8 (2026-12-22 04:20–04:30 UTC), image `9017e6ba…`:
 
 The remaining P1 parity items are not implemented by design for this single-project relay:
 native Omara integration registration, OAuth/install flow, multi-IM, multi-tenant/HA, metrics/PVC backup.
+
+
+## Live run 9 — scheduled thread (2026-12-22 04:51 UTC)
+
+Deployment image `56e356a5…` (started 04:51:32Z) with `RELAY_SCHEDULES` configured (one schedule, profile `relay-tools`).
+
+| Step | Evidence |
+| scheduler startup | pod log `scheduled thread started schedule=schedule-smoke conversation=chat:oc_9f5a…:thread:omt_184f891e01cf5c86 thread_id=omt_184f891e01cf5c86 agent_id=agt_x5tmeqg3ong5rmd6eq7lq5ir6m` |
+| opening | Feishu message `om_x100b7d9453bff0a4b2aab5d80bba369` = `SCHEDULE_SMOKE 定时任务根消息` |
+| agent | `agt_x5tmeqg3ong5rmd6eq7lq5ir6m`, profile `aprf_agrjx2ncxf3vfnpfnegqos4aku` |
+| output | agent event 3 `SCHEDULED_OK` -> Feishu message `om_x100b7d94536360b0b024bf894aff79c` |
+
+This closes L7.4. The scheduler is configured by `RELAY_SCHEDULES`; no Omnara upstream changes were required.
+
+## Current target image 24h
+
+Image `56e356a5…` started `2026-12-22T04:51:32Z`; 30m patrol and 24h summary are being reconfigured for this image (summary at `2026-12-23T05:00Z`).
