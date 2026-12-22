@@ -224,8 +224,7 @@ attachments → compute conversation key → look up binding → download attach
 or post input with text/media blocks → record cursor → ack.
 
 **Outbound stream.** One goroutine per bound agent keeps a SSE connection. `model_output`
-text is appended to the outbox for that conversation; `media_ref` blocks on `model_output`
-and `tool_result` queue file rows; the outbox worker downloads/upload/posts them and
+text is appended to the outbox for that conversation; `model_output` media refs auto-queue a file row (tool_result artifacts are explicit-only); the outbox worker downloads/upload/posts them and
 records the chat message id. `tool_call_update` with `interaction_update` triggers a
 reconcile pass for that agent rather than trusting the frame.
 
