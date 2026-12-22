@@ -83,6 +83,19 @@ Rules:
   `GET /im/v1/messages/{message_id}/resources/{key}?type=file|image`, then sends each as a
   `media` block (`media_type`, `filename`, base64 `data`) alongside any text. Limits:
   20 files/input, 10 MiB/file, 24 MiB combined.
+
+### Resource pools
+
+The relay never provisions machines itself. A profile's `machine_sources` asks Omnara for
+pool capacity at launch (one machine by default; `max_machines` is the agent's ceiling).
+This project has three native pool grants: `ui-b-pool` max 3, `ui-self-pool` max 3 and
+`chat-self-pool` max 1, so the project peak is 7 machines. All three grants set the native
+`delete_after_idle_minutes` override to 30; idle deletion waits for no queued/active process
+and frees the slot. Machine-local files are lost when the machine is deleted; conversation
+events and artifacts remain in Omnara. A profile with no `machine_sources` (for example
+`subagent-test`) launches without consuming a pool slot and is useful for interaction-only
+tests.
+
 - Agent timelines reference stored bytes with `{"type":"media_ref","artifact_id":"art_…"}`
   blocks. The stream consumes `model_output` and `tool_result` media refs, queues a
   `kind: "file"` outbox row, downloads artifact metadata + content (`GET

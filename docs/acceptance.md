@@ -52,7 +52,7 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | L3.2 | Selection expires and a late click is rejected | `bridge.TestProfileSelectionExpires` | `ErrSelectionExpired`, no launch | **done** |
 | L3.3 | Agent artifacts are sent as file messages | `bridge.TestReplyArtifactQueuesAndSendsFile`, `bridge.TestStreamArtifactRepliesWithFile`, `chat.TestSendFileUploadsAndPostsFileMessage`, `upstream.TestDownloadArtifactFetchesMetadataAndContent` **+ live**: overflow artifact `art_agriixgznn7mvenfca6wv6ilii` → file message `om_x100b7d0aa3c0acb8b1b81375f759597` (`file_v3_0018f_c12d…`); input artifact `art_betdkljfafa7lousci2qtbt2lu` → `om_x100b7d0af14ba8a0b4b03a9c279caf4` | file key + message id | **done (T + live)** |
 | L3.4 | User-sent files and images reach the agent | `chat.TestParseMessageEventFileAndImage`, `chat.TestDownloadMessageResource`, `bridge.TestInboundAttachmentsReachLaunchAndInput`, `upstream.TestLaunchWithFilesSendsMediaBlocks` **+ live**: image `om_x100b7d0af01f54a0b130362916ab9b1` → `agent_input` seq 20 `media_ref art_betdkljfafa7lousci2qtbt2lu`; txt file `om_x100b7d0a96ce0ca4b3ec585fb553264` → seq 30 `media_ref art_thpqnwfakjdf7ca7ns7ojhefam`, agent read contents in seq 33 | upload + input blocks | **done (T + live)** |
-| L3.5 | Subagent interactions are routed to the parent conversation | `bridge.TestReconcileUsesInteractionAgentForSubagentCard` | card carries the subagent's own `agent_id`; `upstream.TestOpenInteractionsParsesForm` asserts `include_subagents=true` | **T done**, E pending |
+| L3.5 | Subagent interactions are routed to the parent conversation | `bridge.TestReconcileUsesInteractionAgentForSubagentCard` **+ live**: parent `agt_ovseuif4drbx7pgroi5a52zhyi` spawned `helper` `agt_bvyxdcrombgqhjgs7cupuoma3y`; question `int_agrjxnmqwn6z7bzh4r7orwqusq` card sent in parent thread and resolved from chat; parent replied `子代理测试完成…` | card `agent_id` is the subagent; `upstream.TestOpenInteractionsParsesForm` asserts `include_subagents=true` | **done (T + live)** |
 
 ## L4 — reliability
 
@@ -89,7 +89,7 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | ID | Script | State |
 | -- | ------ | ----- |
 | U1 | Mention the bot in the test group, get an answer | **done** — live runs 1/2 above (user mention `om_x100b7d03ba9604b4b1d0a36ba7e6f12` -> agent launched -> bot reply) |
-| U2 | Reply in the same thread, confirm it is the same conversation | pending |
+| U2 | Reply in the same thread, confirm it is the same conversation | **done** — live run 7: topic root `om_x100b7dbb5f8d48a0b31da946b96a4c0`, thread reply `om_x100b7daac5aa14a4c129faeb5e8fb27` (`thread_id=omt_184d79dd2a4f1c9d`), relay key `chat:oc_9f5a…:thread:omt_184d79dd…` launched `agt_ovseu…`, distinct from main group agent |
 | U3 | Trigger an approval, deny it with a reason, confirm the agent acknowledges | **done** — live run 6: interaction `int_agriqcemwb5mjof5k4aouvxooi`, reason `测试：不要在测试环境执行`, agent acknowledged in event 57 |
 
 Sign-off: a row moves to done only with the evidence column filled in the same PR or the
@@ -220,3 +220,27 @@ Conclusion: **L6.3 satisfied** — the deployment reached Ready and stayed up fo
 The live selection/launch path was verified in a fresh group (`oc_ab3971f97a2daf37393af6be337d690a`): a profile-choice callback launched `agt_fb46c34wxnhnrduk6a47cbw7xq` with `aprf_agrhea624b377pcbyltlivg6fq` (`free-chat-profile`), bound the conversation and delivered `CHAT_OK`.
 
 The first relay-generated selection card hit Feishu `99992402 field validation failed` because the `uuid` was 85 chars (limit 50). Fixed in PR #67 by hashing overlong UUIDs to a stable 33-char key (`chat.TestLongUUIDIsShortenedDeterministically`); the same callback/launch path was exercised live with an equivalent card.
+
+
+## Live run 7 — topic thread + subagent approval (2026-12-22 03:04–03:06 UTC)
+
+Deployment: image `sha256:00951bac…` (started 2026-12-22T02:15:42Z), profile `subagent-test` (`aprf_agrjw63xc53w5lyfarljkggt7q`) has no `machine_sources`, so no pool machine was consumed.
+
+| Step | Evidence |
+| thread root | group `oc_9f5a8d9126b92ef02eab2710fde95a73`, root `om_x100b7dbb5f8d48a0b31da946b96a4c0` |
+| thread reply | user reply `om_x100b7daac5aa14a4c129faeb5e8fb27`, `thread_id=omt_184d79dd2a4f1c9d`, real mention entity `ou_3788…` |
+| routing | pod log `profile selection card sent conversation="chat:oc_9f5a…:thread:omt_184d79dd…"` |
+| selection | card `om_x100b7daac54c54b4b3e7bcd2ae25213` clicked `subagent-test`; pod log `agent launched from profile card agent_id=agt_ovseuif4drbx7pgroi5a52zhyi profile_id=aprf_agrjw63…` |
+| subagent | parent spawned `helper` `agt_bvyxdcrombgqhjgs7cupuoma3y`; question `int_agrjxnmqwn6z7bzh4r7orwqusq` |
+| card routing | pod log `interaction card sent interaction_id=int_agrjxnm… agent_id=agt_bvyx… chat_message_id=om_x100b7daade5e2480b10ff4a3e04b0fd` |
+| resolution | option 0 clicked from chat; log `interaction resolved from chat … operator=ou_9bb4…` |
+| parent result | parent event 9: `子代理测试完成：helper 已向您提出二选一问题，您选择了「选项一」。`; thread got final text `om_x100b7daadc07588cb1f9f95c73b7f65` |
+
+This closes U2 and the live half of L3.5. The same run also proves the simulator profile launches without a machine pool slot.
+
+## Resource pool configuration (native semantics, 2026-12-22)
+
+- Project grants: `ui-b-pool` max 3, `ui-self-pool` max 3, `chat-self-pool` max 1 → **project peak 7 machines**.
+- All three project grants set `delete_after_idle_minutes=30` (native override; `0` disables, minimum 5).
+- Each profile with `machine_sources` gets one pool machine per launch; idle deletion only after no queued/active process. Local `/workspace` files are lost on deletion; Omnara events/artifacts remain.
+- No-machine profile `subagent-test` is used for interaction testing; it consumes no pool capacity.
