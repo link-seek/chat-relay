@@ -260,7 +260,8 @@ Live run 8 (2026-12-22 04:20–04:30 UTC), image `9017e6ba…`:
 - Worker polled ready calls and submitted results; no relay restart/intervention.
 - Target image `9017e6ba` started `2026-12-22T04:16:20Z`; current-image 24h summary scheduled `2026-12-23T04:30Z`.
 
-| L7.5 | Group request "write a document", upload artifact, return one file | `store.TestArtifactClaimIsUniqueAndReleasable`, `bridge.TestReplyArtifactDoesNotDuplicate`, `bridge.TestToolWorkerDoesNotDuplicateClaimedArtifact` **+ live**: group `oc_55575fe…` created `relay-doc2.md`, one file message `om_x100b7d95bff…`; redundant path returned `artifact already delivered` | artifact claim by chat+artifact prevents stream/tool double-send | **done (T + live)** |
+| L7.5 | Group request "write a document", upload artifact, return one file | `store.TestArtifactClaimIsUniqueAndReleasable`, `bridge.TestReplyArtifactDoesNotDuplicate`, `bridge.TestToolWorkerDoesNotDuplicateClaimedArtifact` **+ live**: group `oc_55575fe…` created `relay-doc2.md`, one file message `om_x100b7d95bff…`; after single-path fix DM created `relay-doc4.md`, one file `om_x100b7d96214984b4b1fff8b8d5ee6de` | claim remains retry safety; tool_result artifacts are explicit-only | **done (T + live)** |
+| L7.6 | `tool_result` artifacts are never auto-sent; only `feishu_post_file` sends them | `bridge.TestToolResultArtifactIsNotAutoSent` | same live `relay-doc4.md` run: only explicit file, no auto duplicate | **done (T + live)** |
 
 The remaining P1 parity items are not implemented by design for this single-project relay:
 native Omara integration registration, OAuth/install flow, multi-IM, multi-tenant/HA, metrics/PVC backup.
@@ -295,4 +296,14 @@ Evidence:
 
 ## Current target image 24h
 
-Image `8d51aa4f…` started `2026-12-22T06:51:22Z`; current-image 24h summary scheduled `2026-12-23T07:00Z`.
+Image `13c530ed…` started `2026-12-22T07:26:15Z`; current-image 24h summary scheduled `2026-12-23T07:30Z`. The earlier `8d51aa4f` build proved artifact claim dedupe; `13c530ed` removes the duplicate producer entirely.
+
+
+## Live run 11 — single-path document delivery (2026-12-22 07:28 UTC)
+
+Image `13c530ed…` (07:26:15Z) with `tool_result` artifacts no longer auto-sent.
+
+- DM agent `agt_xrvsdk…` created `/workspace/relay-doc4.md`, uploaded artifact `art_agrjzkarufznrjj4dxg5pc72nu`.
+- `storage_upload` tool_result event 85 carries the `media_ref`, but the stream does not enqueue it.
+- `feishu_post_file` tool result event 87 sent exactly one file: `om_x100b7d96214984b4b1fff8b8d5ee6de` (`relay-doc4.md`).
+- The agent needed a new machine because the previous 30m-idle machine had already been deleted; it created `mch_agrjzjyc4b4i5gfbyeu6j23jwe` from `ui-self-pool`, which also confirms idle deletion/reprovisioning.

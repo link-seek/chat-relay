@@ -97,10 +97,12 @@ tag existed, older manifest digests were garbage-collected and returned
   `GET /open-apis/im/v1/messages/{message_id}/resources/{file_key}?type=file|image` and
   sent upstream as base64 `media` blocks. Limits: 20 files/input, 10 MiB/file, 24 MiB
   combined; larger requests are rejected before calling upstream.
-- Timeline `media_ref` blocks on `model_output`/`tool_result` are queued in `outbox` as
-  `kind: "file"`. The worker fetches `GET /agents/{id}/artifacts/{id}` and `/content`,
-  uploads via `POST /open-apis/im/v1/files` (`file_type=stream`), then posts a `file`
-  message. Artifacts are capped at 30 MiB.
+- `model_output` media refs auto-queue a `kind: "file"` outbox row. `tool_result` artifacts
+  (including `storage_upload`) are **explicit-only**: the agent must call
+  `feishu_post_file`; they are never auto-posted. The worker fetches
+  `GET /agents/{id}/artifacts/{id}` and `/content`, uploads via
+  `POST /open-apis/im/v1/files` (`file_type=stream`), then posts a `file` message.
+  Artifacts are capped at 30 MiB. Artifact claims by chat+artifact still protect retries.
 - Feishu app permissions must include `im:resource` for upload/download (already used by
   the image/file live tests). If uploads fail with `234005`/permission errors, update the
   app version and re-check the bot scope before debugging the relay.
