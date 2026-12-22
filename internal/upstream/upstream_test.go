@@ -321,3 +321,41 @@ func TestAllInteractionsRequestsAllStatesIncludingSubagents(t *testing.T) {
 		t.Fatalf("query = %q", got.query)
 	}
 }
+
+func TestReadyToolCallsAndSubmitResult(t *testing.T) {
+	var paths []string
+	var methods []string
+	var submit map[string]any
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		methods = append(methods, r.Method)
+		if r.Method == http.MethodPost {
+			_ = json.NewDecoder(r.Body).Decode(&submit)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tool_call":{"id":"tcl_1","state":"completed"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"tcl_1","agent_id":"agt_1","name":"feishu_post_message","type":"custom","state":"ready","input":{"text":"hi"}}]}`))
+	})
+
+	calls, err := c.ReadyToolCalls(context.Background())
+	if err != nil || len(calls) != 1 || calls[0].Name != "feishu_post_message" || calls[0].Input["text"] != "hi" {
+		t.Fatalf("calls = %#v err=%v", calls, err)
+	}
+	if err := c.SubmitToolCallResult(context.Background(), "agt_1", "tcl_1", ToolResult{
+		Outcome:       "succeeded",
+		ContentBlocks: []Block{{Type: "text", Text: "sent"}},
+	}); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if len(paths) != 2 || methods[0] != http.MethodGet || methods[1] != http.MethodPost {
+		t.Fatalf("requests = %#v %#v", methods, paths)
+	}
+	if !strings.Contains(paths[0], "/tool-calls") || !strings.Contains(paths[1], "/agents/agt_1/tool-calls/tcl_1/result") {
+		t.Fatalf("paths = %#v", paths)
+	}
+	if submit["outcome"] != "succeeded" {
+		t.Fatalf("submit = %#v", submit)
+	}
+}

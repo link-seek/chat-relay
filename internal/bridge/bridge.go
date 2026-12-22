@@ -23,6 +23,8 @@ type AgentClient interface {
 	AllInteractions(ctx context.Context, agentID string) ([]upstream.Interaction, error)
 	Resolve(ctx context.Context, agentID, interactionID string, answers []upstream.Answer, actor upstream.Actor) (upstream.Interaction, error)
 	DownloadArtifact(ctx context.Context, agentID, artifactID string) (upstream.ArtifactFile, error)
+	ReadyToolCalls(ctx context.Context) ([]upstream.ToolCall, error)
+	SubmitToolCallResult(ctx context.Context, agentID, toolCallID string, result upstream.ToolResult) error
 }
 
 // Sender posts messages back to the chat platform.

@@ -184,6 +184,13 @@ func run() error {
 			logger.Error("outbox worker stopped", "error", err)
 		}
 	}()
+	toolDone := make(chan struct{})
+	go func() {
+		defer close(toolDone)
+		if err := relay.RunToolWorker(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("tool worker stopped", "error", err)
+		}
+	}()
 
 	connectorErr := make(chan error, 1)
 	go func() {
@@ -211,6 +218,7 @@ func run() error {
 	}
 	workers.wait()
 	<-outboxDone
+	<-toolDone
 	return nil
 }
 
