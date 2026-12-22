@@ -8,6 +8,6 @@ images:
   - name: swr.cn-north-9.myhuaweicloud.com/link-seek/chat-relay
     # Pinned by digest: a tag is not a version. The publish workflow prints the digest
     # for every build; changing code means changing this line in the same PR.
-    digest: sha256:13c530ed3ba66d51e48fde194fed43fa6eee051a1309755e0122f2edf0e511a3
+    digest: sha256:d00c8f46170317c1b0b2b628796e88f5c3541d520994906d0f9f0defdcba2a70
 # The Secret `chat-relay-env` and the pull secret `chat-relay-image-pull` are created
 # outside this repository (external secret manager). No credentials live here.
