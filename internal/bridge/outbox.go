@@ -93,6 +93,13 @@ func (b *Bridge) ReplyArtifact(ctx context.Context, agentID, artifactID, uuid st
 	if !ok {
 		return fmt.Errorf("unparsable conversation key %q", key)
 	}
+	claimed, err := b.store.ClaimArtifact(ctx, chatID, artifactID)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		return nil
+	}
 	payload, err := json.Marshal(outboxMessage{
 		ChatID:     chatID,
 		Kind:       "file",
@@ -104,6 +111,7 @@ func (b *Bridge) ReplyArtifact(ctx context.Context, agentID, artifactID, uuid st
 		return fmt.Errorf("encode outbox payload: %w", err)
 	}
 	if _, err := b.store.Enqueue(ctx, key, string(payload)); err != nil {
+		_ = b.store.ReleaseArtifact(ctx, chatID, artifactID)
 		return err
 	}
 	return nil
@@ -152,6 +160,9 @@ func (b *Bridge) FlushOutbox(ctx context.Context) (int, error) {
 			if attempts >= maxOutboxAttempts {
 				if err := b.store.MarkFailed(ctx, item.ID, attempts, err.Error()); err != nil && firstErr == nil {
 					firstErr = err
+				}
+				if message.Kind == "file" {
+					_ = b.store.ReleaseArtifact(ctx, message.ChatID, message.ArtifactID)
 				}
 				b.log.Error("outbox message dropped", "conversation", item.Conversation, "attempts", attempts, "error", err)
 				continue

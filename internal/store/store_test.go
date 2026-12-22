@@ -202,3 +202,23 @@ func TestOpenMigratesAnOlderSchema(t *testing.T) {
 		t.Fatalf("save pending after migration: %v", err)
 	}
 }
+
+func TestArtifactClaimIsUniqueAndReleasable(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	claimed, err := s.ClaimArtifact(ctx, "oc-1", "art-1")
+	if err != nil || !claimed {
+		t.Fatalf("first claim = %v,%v", claimed, err)
+	}
+	claimed, err = s.ClaimArtifact(ctx, "oc-1", "art-1")
+	if err != nil || claimed {
+		t.Fatalf("second claim = %v,%v", claimed, err)
+	}
+	if err := s.ReleaseArtifact(ctx, "oc-1", "art-1"); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	claimed, err = s.ClaimArtifact(ctx, "oc-1", "art-1")
+	if err != nil || !claimed {
+		t.Fatalf("claim after release = %v,%v", claimed, err)
+	}
+}

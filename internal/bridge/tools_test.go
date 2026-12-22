@@ -119,3 +119,31 @@ func TestToolWorkerNoConversationFailsTool(t *testing.T) {
 		t.Fatalf("result = %#v", agents.toolResultCalls)
 	}
 }
+
+func TestToolWorkerDoesNotDuplicateClaimedArtifact(t *testing.T) {
+	ctx := context.Background()
+	b, agents, sender, st := newTestBridge(t)
+	if err := st.Bind(ctx, "dm:oc-tool", "agt_tool", "aprf"); err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+	if claimed, err := st.ClaimArtifact(ctx, "oc-tool", "art_tool"); err != nil || !claimed {
+		t.Fatalf("seed claim = %v,%v", claimed, err)
+	}
+	agents.artifacts = map[string]upstream.ArtifactFile{
+		"art_tool": {Filename: "dup.txt", ContentType: "text/plain", Data: []byte("x")},
+	}
+	agents.readyCalls = []upstream.ToolCall{{
+		ID: "tcl_dup", AgentID: "agt_tool", Name: "feishu_post_file",
+		Input: map[string]any{"artifact_id": "art_tool"},
+	}}
+	if _, err := b.ProcessToolCalls(ctx); err != nil {
+		t.Fatalf("process: %v", err)
+	}
+	if files := sender.Files(); len(files) != 0 {
+		t.Fatalf("duplicate file sent: %#v", files)
+	}
+	if len(agents.toolResultCalls) != 1 || agents.toolResultCalls[0].Outcome != "succeeded" ||
+		!strings.Contains(agents.toolResultCalls[0].ContentBlocks[0].Text, "already delivered") {
+		t.Fatalf("result = %#v", agents.toolResultCalls)
+	}
+}
