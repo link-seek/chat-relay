@@ -84,6 +84,20 @@ Rules:
   `media` block (`media_type`, `filename`, base64 `data`) alongside any text. Limits:
   20 files/input, 10 MiB/file, 24 MiB combined.
 
+
+### Relay-only tool and schedule parity
+
+To match Slack integration behavior without changing Omnara upstream, the relay implements
+three custom tools as a worker against Omnara's public tool-call API:
+
+- `feishu_post_message` → `SendText` to the agent's bound conversation
+- `feishu_post_file` → download an artifact and `SendFile`
+- `feishu_fetch_file` → download a historical message resource and return a `media` block
+
+The worker polls `GET /tool-calls?state=ready&type=custom`, resolves `agent_id` through
+SQLite, executes one action and submits `POST /agents/{id}/tool-calls/{call}/result`.
+`RELAY_SCHEDULES` (optional JSON) drives scheduled topic roots: send opening message,
+resolve the thread id, launch the selected profile and bind `chat:<chat_id>:thread:<id>`.
 ### Resource pools
 
 The relay never provisions machines itself. A profile's `machine_sources` asks Omnara for

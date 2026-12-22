@@ -244,3 +244,21 @@ This closes U2 and the live half of L3.5. The same run also proves the simulator
 - All three project grants set `delete_after_idle_minutes=30` (native override; `0` disables, minimum 5).
 - Each profile with `machine_sources` gets one pool machine per launch; idle deletion only after no queued/active process. Local `/workspace` files are lost on deletion; Omnara events/artifacts remain.
 - No-machine profile `subagent-test` is used for interaction testing; it consumes no pool capacity.
+
+
+## L7 — relay-only functional parity (no upstream changes)
+
+| ID | Claim | How | Evidence | State |
+| -- | ----- | --- | -------- | ----- |
+| L7.1 | Agent can proactively send text to its bound Feishu conversation | `bridge.TestToolWorkerPostMessage`, `TestToolWorkerNoConversationFailsTool`, upstream tool-call test | live tool call `tcl_agrjx72kxn3hbbwx7lrhk7w2qu` (`feishu_post_message`) completed; Feishu message `om_x100b7dabf50088a4b1b3686fe511162` = `TOOL_WORKER_OK` | **done (T + live)** |
+| L7.2 | Agent can proactively send an artifact as a file | `bridge.TestToolWorkerPostFile` | live tool call `tcl_agrjyadpgf5zljnlgwpwkn5wq4` (`feishu_post_file`, artifact `art_agriixgznn7mvenfca6wv6ilii`) completed; file message `om_x100b7dab8e19eca0b0ae137ffa2edd1` | **done (T + live)** |
+| L7.3 | Agent can fetch a historical Feishu file by message/key | `bridge.TestToolWorkerFetchHistoryFile` | live tool call `tcl_agrjyakrzn3sxnc7gpl76vhtui` (`feishu_fetch_file`) completed; event 69 fetched `test-upload.txt`, event 72 read content | **done (T + live)** |
+| L7.4 | Scheduled threads (opening → profile launch → thread binding) | `config.TestParseSchedules`, `bridge.TestRunScheduleOnceLaunchesAndBinds`, `chat.TestMessageThread` | code + tests; no production schedule configured | **T done**, live pending |
+
+Live run 8 (2026-12-22 04:20–04:30 UTC), image `9017e6ba…`:
+- DM agent config `acfg_agrjx2n…` includes `feishu_post_message`, `feishu_post_file`, `feishu_fetch_file`.
+- Worker polled ready calls and submitted results; no relay restart/intervention.
+- Target image `9017e6ba` started `2026-12-22T04:16:20Z`; current-image 24h summary scheduled `2026-12-23T04:30Z`.
+
+The remaining P1 parity items are not implemented by design for this single-project relay:
+native Omara integration registration, OAuth/install flow, multi-IM, multi-tenant/HA, metrics/PVC backup.
