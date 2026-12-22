@@ -260,6 +260,8 @@ Live run 8 (2026-12-22 04:20–04:30 UTC), image `9017e6ba…`:
 - Worker polled ready calls and submitted results; no relay restart/intervention.
 - Target image `9017e6ba` started `2026-12-22T04:16:20Z`; current-image 24h summary scheduled `2026-12-23T04:30Z`.
 
+| L7.5 | Group request "write a document", upload artifact, return one file | `store.TestArtifactClaimIsUniqueAndReleasable`, `bridge.TestReplyArtifactDoesNotDuplicate`, `bridge.TestToolWorkerDoesNotDuplicateClaimedArtifact` **+ live**: group `oc_55575fe…` created `relay-doc2.md`, one file message `om_x100b7d95bff…`; redundant path returned `artifact already delivered` | artifact claim by chat+artifact prevents stream/tool double-send | **done (T + live)** |
+
 The remaining P1 parity items are not implemented by design for this single-project relay:
 native Omara integration registration, OAuth/install flow, multi-IM, multi-tenant/HA, metrics/PVC backup.
 
@@ -279,3 +281,18 @@ This closes L7.4. The scheduler is configured by `RELAY_SCHEDULES`; no Omnara up
 ## Current target image 24h
 
 Image `56e356a5…` started `2026-12-22T04:51:32Z`; 30m patrol and 24h summary are being reconfigured for this image (summary at `2026-12-23T05:00Z`).
+
+
+## Live run 10 — group document creation + artifact dedupe (2026-12-22 06:22–06:32 UTC)
+
+Deployment image `8d51aa4f…` (dedupe build). Group `relay-tools-test` (`oc_55575fe4915d6ae09541812bb5b27272`) selected `relay-tools`; agent `agt_weodod7ubje63jyxiqdx3zaakm` created `/workspace/relay-doc2.md`, uploaded artifact, and called `feishu_post_file`.
+
+Evidence:
+- `run_command` permission `int_agrjzcgqlb3u3mzm4pkpbg64jq` resolved from/through the group flow.
+- One file message only: `om_x100b7d95bff980b8b04c56f7904921b` (`relay-doc2.md`).
+- The redundant path got tool result `artifact already delivered` (L7.5/dedupe).
+- The earlier same flow on pre-dedupe image produced two file messages (`om_x100b7d95ca18…` and `om_x100b7d95cb4a…`), which is why the claim table was added.
+
+## Current target image 24h
+
+Image `8d51aa4f…` started `2026-12-22T06:51:22Z`; current-image 24h summary scheduled `2026-12-23T07:00Z`.
