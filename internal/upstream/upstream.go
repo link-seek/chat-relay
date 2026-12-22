@@ -292,6 +292,40 @@ func (c *Client) AllInteractions(ctx context.Context, agentID string) ([]Interac
 	return out.Data, nil
 }
 
+// ToolCall is one ready custom-tool call waiting for the relay worker.
+type ToolCall struct {
+	ID      string         `json:"id"`
+	AgentID string         `json:"agent_id"`
+	Name    string         `json:"name"`
+	Type    string         `json:"type"`
+	State   string         `json:"state"`
+	Input   map[string]any `json:"input"`
+}
+
+// ToolResult is submitted for one ready custom-tool call.
+type ToolResult struct {
+	Outcome       string  `json:"outcome"`
+	ContentBlocks []Block `json:"content_blocks"`
+}
+
+// ReadyToolCalls lists project-wide custom tool calls whose permission check has passed.
+func (c *Client) ReadyToolCalls(ctx context.Context) ([]ToolCall, error) {
+	var out struct {
+		Data []ToolCall `json:"data"`
+	}
+	path := "/tool-calls?state=ready&type=custom&limit=50"
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Data, nil
+}
+
+// SubmitToolCallResult returns the result for a custom tool call. First result wins.
+func (c *Client) SubmitToolCallResult(ctx context.Context, agentID, toolCallID string, result ToolResult) error {
+	path := "/agents/" + url.PathEscape(agentID) + "/tool-calls/" + url.PathEscape(toolCallID) + "/result"
+	return c.doJSON(ctx, http.MethodPost, path, result, nil, nil)
+}
+
 // Resolve answers an interaction. Resolution is first writer wins: a conflicting replay
 // surfaces as a 409 APIError.
 func (c *Client) Resolve(ctx context.Context, agentID, interactionID string, answers []Answer, actor Actor) (Interaction, error) {

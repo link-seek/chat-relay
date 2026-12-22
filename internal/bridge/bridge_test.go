@@ -35,6 +35,11 @@ type fakeAgents struct {
 	artifacts       map[string]upstream.ArtifactFile
 	artifactErr     error
 	artifactCalls   []string
+	readyCalls      []upstream.ToolCall
+	toolCallsErr    error
+	toolResultCalls []upstream.ToolResult
+	toolResultIDs   []string
+	toolSubmitErr   error
 }
 
 func (f *fakeAgents) Launch(_ context.Context, req upstream.LaunchRequest) (upstream.Agent, error) {
@@ -86,6 +91,20 @@ func (f *fakeAgents) SendInput(_ context.Context, _ string, text string, _ upstr
 	f.inputKeys = append(f.inputKeys, key)
 	f.inputsFiles = append(f.inputsFiles, append([]upstream.InputFile(nil), files...))
 	return f.inputErr
+}
+
+func (f *fakeAgents) ReadyToolCalls(_ context.Context) ([]upstream.ToolCall, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.readyCalls, f.toolCallsErr
+}
+
+func (f *fakeAgents) SubmitToolCallResult(_ context.Context, agentID, toolCallID string, result upstream.ToolResult) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.toolResultCalls = append(f.toolResultCalls, result)
+	f.toolResultIDs = append(f.toolResultIDs, agentID+":"+toolCallID)
+	return f.toolSubmitErr
 }
 
 func (f *fakeAgents) DownloadArtifact(_ context.Context, _, artifactID string) (upstream.ArtifactFile, error) {
