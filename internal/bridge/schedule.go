@@ -19,7 +19,12 @@ type Schedule struct {
 	Every     time.Duration
 }
 
-// RunScheduler starts one goroutine loop for the configured schedules.
+// scheduleRetry delays a failed run without advancing the persisted anchor.
+const scheduleRetry = time.Minute
+
+// RunScheduler starts one goroutine loop for the configured schedules. The
+// last successful run is persisted, so a relay restart inside the interval
+// waits for the remainder instead of creating another thread immediately.
 func (b *Bridge) RunScheduler(ctx context.Context, schedules []Schedule) error {
 	if len(schedules) == 0 {
 		return nil
@@ -35,13 +40,21 @@ func (b *Bridge) RunScheduler(ctx context.Context, schedules []Schedule) error {
 			}
 			due, ok := next[schedule.Name]
 			if !ok {
-				due = now
+				due = b.nextScheduleDue(ctx, schedule, now)
+				next[schedule.Name] = due
 			}
 			if !now.Before(due) {
-				next[schedule.Name] = now.Add(schedule.Every)
-				if err := b.RunScheduleOnce(ctx, schedule); err != nil && ctx.Err() == nil {
-					b.log.Error("scheduled thread failed", "schedule", schedule.Name, "error", err)
+				if err := b.RunScheduleOnce(ctx, schedule); err != nil {
+					if ctx.Err() == nil {
+						b.log.Error("scheduled thread failed", "schedule", schedule.Name, "error", err)
+					}
+					next[schedule.Name] = now.Add(scheduleRetry)
+					continue
 				}
+				if err := b.store.RecordScheduleRun(ctx, schedule.Name, now); err != nil {
+					b.log.Error("persist schedule run", "schedule", schedule.Name, "error", err)
+				}
+				next[schedule.Name] = now.Add(schedule.Every)
 			}
 		}
 		select {
@@ -50,6 +63,26 @@ func (b *Bridge) RunScheduler(ctx context.Context, schedules []Schedule) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+// nextScheduleDue returns the first time this process should run a schedule.
+// A schedule that never ran starts now; otherwise it resumes from the persisted
+// anchor. An overdue schedule runs once and is then anchored to the current
+// time, so a long outage cannot produce a burst of catch-up threads.
+func (b *Bridge) nextScheduleDue(ctx context.Context, schedule Schedule, now time.Time) time.Time {
+	last, ok, err := b.store.ScheduleLastRun(ctx, schedule.Name)
+	if err != nil {
+		b.log.Error("read schedule state", "schedule", schedule.Name, "error", err)
+		return now.Add(schedule.Every)
+	}
+	if !ok {
+		return now
+	}
+	due := last.Add(schedule.Every)
+	if due.Before(now) {
+		return now
+	}
+	return due
 }
 
 // RunScheduleOnce creates a thread root, launches the selected profile and binds the

@@ -222,3 +222,34 @@ func TestArtifactClaimIsUniqueAndReleasable(t *testing.T) {
 		t.Fatalf("claim after release = %v,%v", claimed, err)
 	}
 }
+
+func TestScheduleStateRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "relay.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+
+	if at, ok, err := s.ScheduleLastRun(ctx, "daily"); err != nil || ok {
+		t.Fatalf("initial = %v, %v, %v; want zero, false, nil", at, ok, err)
+	}
+	first := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
+	if err := s.RecordScheduleRun(ctx, "daily", first); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	at, ok, err := s.ScheduleLastRun(ctx, "daily")
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !ok || !at.Equal(first) {
+		t.Fatalf("read = %v, %v; want %v, true", at, ok, first)
+	}
+	if err := s.RecordScheduleRun(ctx, "daily", first.Add(time.Hour)); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	at, _, _ = s.ScheduleLastRun(ctx, "daily")
+	if !at.Equal(first.Add(time.Hour)) {
+		t.Fatalf("updated = %v, want %v", at, first.Add(time.Hour))
+	}
+}
