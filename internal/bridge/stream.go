@@ -53,6 +53,7 @@ func (b *Bridge) RunStream(ctx context.Context, agentID string) error {
 			continue
 		}
 		backoff = b.backoff
+		b.log.Info("stream open", "agent_id", agentID, "after_sequence", last)
 		b.consumeStream(ctx, agentID, reader)
 		if err := reader.Close(); err != nil {
 			b.log.Debug("stream close", "agent_id", agentID, "error", err)

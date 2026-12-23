@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,11 +37,12 @@ func (r *scriptedReader) Close() error {
 
 // fakeStreamer fails the first N opens, then serves scripted frames per open call.
 type fakeStreamer struct {
-	mu       sync.Mutex
-	failures int
-	lastSeq  []int64
-	script   [][]upstream.Frame
-	opens    int
+	mu        sync.Mutex
+	failures  int
+	lastSeq   []int64
+	script    [][]upstream.Frame
+	opens     int
+	successes int
 }
 
 func (f *fakeStreamer) Opens() int {
@@ -58,7 +60,8 @@ func (f *fakeStreamer) OpenStream(_ context.Context, _ string, last int64) (upst
 		f.failures--
 		return nil, errors.New("stream unavailable")
 	}
-	idx := f.opens - 1
+	idx := f.successes
+	f.successes++
 	frames := []upstream.Frame(nil)
 	if idx < len(f.script) {
 		frames = f.script[idx]
@@ -170,11 +173,16 @@ func TestRunStreamReconnectsAndResumes(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// Three dropped connections before the first frame, then one successful
+	// stream per event. Every reconnect must pass the last consumed sequence so
+	// no event is replayed.
 	streamer := &fakeStreamer{
-		failures: 1,
-		script: [][]upstream.Frame{{
-			{Event: "model_output", ID: "3", Data: `{"sequence":3,"event_kind":"model_output","content_blocks":[{"type":"text","text":"after reconnect"}]}`},
-		}},
+		failures: 3,
+		script: [][]upstream.Frame{
+			{{Event: "model_output", ID: "3", Data: `{"sequence":3,"event_kind":"model_output","content_blocks":[{"type":"text","text":"after reconnect 1"}]}`}},
+			{{Event: "model_output", ID: "4", Data: `{"sequence":4,"event_kind":"model_output","content_blocks":[{"type":"text","text":"after reconnect 2"}]}`}},
+			{{Event: "model_output", ID: "5", Data: `{"sequence":5,"event_kind":"model_output","content_blocks":[{"type":"text","text":"after reconnect 3"}]}`}},
+		},
 	}
 	b, sender := newStreamBridge(t, streamer, 5*time.Millisecond)
 	if err := b.HandleMessage(ctx, groupMessage("evt-1", "om-1")); err != nil {
@@ -188,19 +196,28 @@ func TestRunStreamReconnectsAndResumes(t *testing.T) {
 		close(done)
 	}()
 
-	waitForOutbox(t, b, 1)
+	waitForOutbox(t, b, 3)
 	cancel()
 	<-done
 	if _, err := b.FlushOutbox(context.Background()); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
 
-	if opens := streamer.Opens(); opens < 2 {
-		t.Fatalf("opens = %d, want at least 2 (one failure + one success)", opens)
+	if opens := streamer.Opens(); opens < 6 {
+		t.Fatalf("opens = %d, want at least 6 (three failures + three successes)", opens)
 	}
 	sent := replies(t, sender)
-	if len(sent) != 1 || sent[0] != "after reconnect" {
-		t.Fatalf("sent = %#v", sent)
+	want := []string{"after reconnect 1", "after reconnect 2", "after reconnect 3"}
+	if len(sent) != len(want) {
+		t.Fatalf("sent = %#v, want %#v", sent, want)
+	}
+	for i := range want {
+		if sent[i] != want[i] {
+			t.Fatalf("sent[%d] = %q, want %q (duplicate or out of order)", i, sent[i], want[i])
+		}
+	}
+	if seq, err := b.store.Cursor(context.Background(), agentID); err != nil || seq != 5 {
+		t.Fatalf("cursor = %d, %v; want 5", seq, err)
 	}
 }
 
@@ -300,5 +317,82 @@ func TestToolResultArtifactIsNotAutoSent(t *testing.T) {
 	}
 	if files := sender.Files(); len(files) != 0 {
 		t.Fatalf("tool_result artifact auto-sent: %#v", files)
+	}
+}
+
+func TestRestartReplaysFromCursorWithoutRedelivery(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	b1, _, sender1, st := newTestBridge(t)
+	streamer1 := &fakeStreamer{script: [][]upstream.Frame{{
+		{Event: "model_output", ID: "1", Data: `{"sequence":1,"event_kind":"model_output","content_blocks":[{"type":"text","text":"first"}]}`},
+		{Event: "model_output", ID: "2", Data: `{"sequence":2,"event_kind":"model_output","content_blocks":[{"type":"text","text":"second"}]}`},
+	}}}
+	b1.streamer = streamer1
+	b1.backoff = 5 * time.Millisecond
+	if err := b1.HandleMessage(ctx, groupMessage("evt-1", "om-1")); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	agentID := "agt_launch:chat:oc-1:evt-1"
+
+	done1 := make(chan struct{})
+	go func() {
+		_ = b1.RunStream(ctx, agentID)
+		close(done1)
+	}()
+	waitForOutbox(t, b1, 2)
+	cancel()
+	<-done1
+	if _, err := b1.FlushOutbox(context.Background()); err != nil {
+		t.Fatalf("flush before restart: %v", err)
+	}
+	if sent := replies(t, sender1); len(sent) != 2 {
+		t.Fatalf("before restart sent = %#v, want 2", sent)
+	}
+
+	// New process, same SQLite file: the stream must resume at the stored
+	// cursor and must not enqueue the already delivered sequence again.
+	agents := &fakeAgents{}
+	sender2 := &fakeSender{}
+	b2, err := New(Options{
+		Store:     st,
+		Agents:    agents,
+		Sender:    sender2,
+		ProfileID: "aprf_default",
+		TenantID:  "chat-tenant",
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatalf("new bridge: %v", err)
+	}
+	streamer2 := &fakeStreamer{script: [][]upstream.Frame{{
+		{Event: "model_output", ID: "2", Data: `{"sequence":2,"event_kind":"model_output","content_blocks":[{"type":"text","text":"second"}]}`},
+		{Event: "model_output", ID: "3", Data: `{"sequence":3,"event_kind":"model_output","content_blocks":[{"type":"text","text":"third"}]}`},
+	}}}
+	b2.streamer = streamer2
+	b2.backoff = 5 * time.Millisecond
+
+	done2 := make(chan struct{})
+	go func() {
+		_ = b2.RunStream(ctx, agentID)
+		close(done2)
+	}()
+	waitForOutbox(t, b2, 1)
+	cancel()
+	<-done2
+	if _, err := b2.FlushOutbox(context.Background()); err != nil {
+		t.Fatalf("flush after restart: %v", err)
+	}
+
+	if got := streamer2.lastSeq; len(got) == 0 || got[0] != 2 {
+		t.Fatalf("restart opened at after_sequence=%v, want 2", got)
+	}
+	sent := replies(t, sender2)
+	if len(sent) != 1 || sent[0] != "third" {
+		t.Fatalf("after restart sent = %#v, want [third] (no replay)", sent)
+	}
+	if seq, err := st.Cursor(context.Background(), agentID); err != nil || seq != 3 {
+		t.Fatalf("cursor = %d, %v; want 3", seq, err)
 	}
 }
