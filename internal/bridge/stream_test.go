@@ -84,6 +84,22 @@ func (f *fakeStreamer) OpenStream(_ context.Context, _ string, last int64) (upst
 	return &scriptedReader{frames: filtered}, nil
 }
 
+func waitForCursor(t *testing.T, b *Bridge, agentID string, want int64) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		got, err := b.store.Cursor(context.Background(), agentID)
+		if err != nil {
+			t.Fatalf("cursor: %v", err)
+		}
+		if got >= want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("cursor never reached %d", want)
+}
+
 func waitForOutbox(t *testing.T, b *Bridge, want int) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -342,6 +358,7 @@ func TestRestartReplaysFromCursorWithoutRedelivery(t *testing.T) {
 		close(done1)
 	}()
 	waitForOutbox(t, b1, 2)
+	waitForCursor(t, b1, agentID, 2)
 	cancel()
 	<-done1
 	if _, err := b1.FlushOutbox(context.Background()); err != nil {
@@ -381,6 +398,7 @@ func TestRestartReplaysFromCursorWithoutRedelivery(t *testing.T) {
 		close(done2)
 	}()
 	waitForOutbox(t, b2, 1)
+	waitForCursor(t, b2, agentID, 3)
 	cancel2()
 	<-done2
 	if _, err := b2.FlushOutbox(context.Background()); err != nil {
