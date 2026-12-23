@@ -110,6 +110,11 @@ CREATE TABLE IF NOT EXISTS artifact_deliveries (
   PRIMARY KEY (chat_id, artifact_id)
 );
 
+CREATE TABLE IF NOT EXISTS schedule_state (
+  name        TEXT PRIMARY KEY,
+  last_run    INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS pending_launches (
   conversation TEXT PRIMARY KEY,
   chat_id      TEXT NOT NULL,
@@ -286,6 +291,34 @@ func (s *Store) SetCursor(ctx context.Context, agentID string, seq int64) error 
 		agentID, seq)
 	if err != nil {
 		return fmt.Errorf("set cursor: %w", err)
+	}
+	return nil
+}
+
+// ScheduleLastRun returns when a recurring schedule last completed successfully.
+// ok is false when the schedule has never run on this relay.
+func (s *Store) ScheduleLastRun(ctx context.Context, name string) (time.Time, bool, error) {
+	var ts int64
+	err := s.db.QueryRowContext(ctx, `SELECT last_run FROM schedule_state WHERE name = ?`, name).Scan(&ts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("read schedule state: %w", err)
+	}
+	return time.Unix(ts, 0).UTC(), true, nil
+}
+
+// RecordScheduleRun advances a schedule's persisted anchor. The next run is due
+// at last_run + interval, so a process restart inside the interval does not
+// create a duplicate thread.
+func (s *Store) RecordScheduleRun(ctx context.Context, name string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO schedule_state (name, last_run) VALUES (?, ?)
+		 ON CONFLICT(name) DO UPDATE SET last_run = excluded.last_run`,
+		name, at.Unix())
+	if err != nil {
+		return fmt.Errorf("record schedule run: %w", err)
 	}
 	return nil
 }

@@ -39,3 +39,37 @@ func TestRunScheduleRequiresThreadReader(t *testing.T) {
 		t.Fatal("expected thread reader error")
 	}
 }
+
+func TestScheduleFirstRunIsImmediate(t *testing.T) {
+	b, _, _, _ := newTestBridge(t)
+	now := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
+	due := b.nextScheduleDue(context.Background(), Schedule{Name: "daily", Every: time.Hour}, now)
+	if !due.Equal(now) {
+		t.Fatalf("due = %v, want %v", due, now)
+	}
+}
+
+func TestScheduleRestartWaitsForRemainder(t *testing.T) {
+	b, _, _, st := newTestBridge(t)
+	now := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
+	if err := st.RecordScheduleRun(context.Background(), "daily", now.Add(-10*time.Minute)); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	due := b.nextScheduleDue(context.Background(), Schedule{Name: "daily", Every: time.Hour}, now)
+	want := now.Add(50 * time.Minute)
+	if !due.Equal(want) {
+		t.Fatalf("due = %v, want %v (restart must not run immediately)", due, want)
+	}
+}
+
+func TestScheduleOverdueRunsOnceAtStartup(t *testing.T) {
+	b, _, _, st := newTestBridge(t)
+	now := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
+	if err := st.RecordScheduleRun(context.Background(), "daily", now.Add(-3*time.Hour)); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	due := b.nextScheduleDue(context.Background(), Schedule{Name: "daily", Every: time.Hour}, now)
+	if !due.Equal(now) {
+		t.Fatalf("due = %v, want %v (overdue schedule catches up once)", due, now)
+	}
+}
