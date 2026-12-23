@@ -373,13 +373,15 @@ func TestRestartReplaysFromCursorWithoutRedelivery(t *testing.T) {
 	b2.streamer = streamer2
 	b2.backoff = 5 * time.Millisecond
 
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
 	done2 := make(chan struct{})
 	go func() {
-		_ = b2.RunStream(ctx, agentID)
+		_ = b2.RunStream(ctx2, agentID)
 		close(done2)
 	}()
 	waitForOutbox(t, b2, 1)
-	cancel()
+	cancel2()
 	<-done2
 	if _, err := b2.FlushOutbox(context.Background()); err != nil {
 		t.Fatalf("flush after restart: %v", err)
