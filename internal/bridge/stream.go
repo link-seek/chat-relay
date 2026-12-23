@@ -53,6 +53,7 @@ func (b *Bridge) RunStream(ctx context.Context, agentID string) error {
 			continue
 		}
 		backoff = b.backoff
+		b.log.Info("stream open", "agent_id", agentID, "after_sequence", last)
 		b.consumeStream(ctx, agentID, reader)
 		if err := reader.Close(); err != nil {
 			b.log.Debug("stream close", "agent_id", agentID, "error", err)
@@ -114,7 +115,9 @@ func (b *Bridge) consumeStream(ctx context.Context, agentID string, reader upstr
 				}
 			}
 			if sequence > 0 {
-				if err := b.store.SetCursor(ctx, agentID, sequence); err != nil {
+				// Persist the cursor even when shutdown cancels the stream: the
+				// reply is already queued, so a restart must resume after it.
+				if err := b.store.SetCursor(context.WithoutCancel(ctx), agentID, sequence); err != nil {
 					b.log.Error("cursor update failed", "agent_id", agentID, "error", err)
 				}
 			}
