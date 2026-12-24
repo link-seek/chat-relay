@@ -312,6 +312,13 @@ Patrol source: `/root/chat-relay-patrol-d00c8f46.log` (49 × 3-line blocks). Pod
 Conclusion: **L6.3 satisfied for `d00c8f46`** — Ready and continuous for >24h with zero restarts and no Flux fluctuation. `13c530ed` removed the duplicate artifact producer; `d00c8f46` removed the test-profile selection card from new conversations. No investigation needed.
 
 
+## Worker machine image + pool (2026-12-24)
+
+- Image: `swr.cn-north-9.myhuaweicloud.com/link-seek/omnara-relay-worker@sha256:9adbc8738c433c4634a0af6b0bd66cf6f500bf1f89b9c96d5e346836ad664c7a` (derived from `omnara-machine-test:0.2.38`, adds python3, python-docx, python-pptx, openpyxl, pypdf, poppler-utils, qpdf, git/jq/rg).
+- Pool `relay-worker-pool` `mpo_agrklvjp7j4ydgh75icb2v6hxm` (kubernetes, 1 CPU / 2048 MB, max 3); project grant `pmpg_agrklvkxdzzctbduuzzpmtxlme` with `delete_after_idle_minutes=30`.
+- `relay-tools` profile `aprf_agrjx2ncxf3vfnpfnegqos4aku` moved to config `acfg_agrklvmfs546nhxkbvxmmhrw5a`, compiled `machine_pool_id=mpo_agrklvjp7j4ydgh75icb2v6hxm`.
+- Live check: agent `agt_weymmyqgubefhhi6d5evtlxm5u` launched from the profile; machine Pod `omnara-mch-sjczomtdnfjyflu3625aogvgge` (machine `mch_agrklv4srb33xhzl2274ds3tem`) ran the worker image, not `buildpack-deps`; `python3 -c "import docx, pptx, openpyxl; print('WORKER_PY_OK')"` returned `WORKER_PY_OK` with exit 0 and no package install.
+
 ## Live run 11 — single-path document delivery (2026-12-22 07:28 UTC)
 
 Image `13c530ed…` (07:26:15Z) with `tool_result` artifacts no longer auto-sent.

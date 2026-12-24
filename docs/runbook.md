@@ -83,7 +83,7 @@ tag existed, older manifest digests were garbage-collected and returned
   Set it as a repository secret, dispatch `secret-encrypt`, and roll the pod to load it.
 ## Resource pools
 
-- Project pool caps: `ui-b-pool` 3, `ui-self-pool` 3, `chat-self-pool` 1 → peak 7.
+- Project pool caps: `ui-b-pool` 3, `ui-self-pool` 3, `chat-self-pool` 1, `relay-worker-pool` 3 → peak 10 (the default `relay-tools` profile now uses `relay-worker-pool`).
 - Grants are set to `delete_after_idle_minutes: 30` (native semantics; `0` disables, minimum 5).
 - A profile `machine_sources` entry creates one pool machine at launch; idle deletion waits
   until no queued/active process and releases the slot.
