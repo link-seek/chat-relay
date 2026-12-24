@@ -19,9 +19,6 @@ type Schedule struct {
 	Every     time.Duration
 }
 
-// scheduleRetry delays a failed run without advancing the persisted anchor.
-const scheduleRetry = time.Minute
-
 // RunScheduler starts one goroutine loop for the configured schedules. The
 // last successful run is persisted, so a relay restart inside the interval
 // waits for the remainder instead of creating another thread immediately.
@@ -48,7 +45,10 @@ func (b *Bridge) RunScheduler(ctx context.Context, schedules []Schedule) error {
 					if ctx.Err() == nil {
 						b.log.Error("scheduled thread failed", "schedule", schedule.Name, "error", err)
 					}
-					next[schedule.Name] = now.Add(scheduleRetry)
+					// RunScheduleOnce already sent the opening message before the
+					// launch failed. Retrying sooner would create duplicate openings,
+					// so wait for the next interval instead of a short retry loop.
+					next[schedule.Name] = now.Add(schedule.Every)
 					continue
 				}
 				if err := b.store.RecordScheduleRun(ctx, schedule.Name, now); err != nil {
