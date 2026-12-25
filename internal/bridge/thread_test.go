@@ -128,7 +128,7 @@ func TestScheduledThreadSetsOpeningAnchor(t *testing.T) {
 		t.Fatal("schedule did not persist an opening message anchor")
 	}
 	if len(sender.sent) == 0 {
-	t.Fatal("schedule did not send an opening message")
+		t.Fatal("schedule did not send an opening message")
 	}
 	if anchor != sender.sent[len(sender.sent)-1] && anchor != "om-out" {
 		t.Fatalf("anchor = %q, want the opening message id", anchor)
