@@ -186,8 +186,16 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 	if msg.SenderType == "app" {
 		return nil
 	}
+	key := msg.ConversationKey()
 	if !msg.IsDirect() && !msg.MentionsSomeone() {
-		return nil
+		// A bound topic thread is already a one-to-one conversation with the
+		// agent: after the first @mention, follow-up replies do not need @.
+		if _, isThread := chat.ThreadIDFromKey(key); !isThread {
+			return nil
+		}
+		if _, bound, err := b.store.AgentFor(ctx, key); err != nil || !bound {
+			return nil
+		}
 	}
 	if !msg.HasContent() {
 		return nil
@@ -202,7 +210,6 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 		return nil
 	}
 
-	key := msg.ConversationKey()
 	actor := upstream.Actor{TenantID: b.tenantID, UserID: msg.SenderID}
 
 	agentID, bound, err := b.store.AgentFor(ctx, key)
