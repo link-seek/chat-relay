@@ -86,7 +86,15 @@ func (b *Bridge) threadReply(ctx context.Context, key string) string {
 	return anchor
 }
 
-// ThreadReader resolves the thread id of a message used for scheduled threads.
+// recordBotMessage remembers a message id so replies to it can continue the
+// conversation without an explicit @mention.
+func (b *Bridge) recordBotMessage(ctx context.Context, conversation, messageID string) {
+	if err := b.store.RecordBotMessage(ctx, conversation, messageID); err != nil {
+		b.log.Warn("record bot message", "conversation", conversation, "message_id", messageID, "error", err)
+	}
+}
+
+// ThreadReader resolves the thread id of a message used for scheduled threads.// ThreadReader resolves the thread id of a message used for scheduled threads.
 type ThreadReader interface {
 	MessageThread(ctx context.Context, messageID string) (string, error)
 }
@@ -188,12 +196,23 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 	}
 	key := msg.ConversationKey()
 	if !msg.IsDirect() && !msg.MentionsSomeone() {
-		// A bound topic thread is already a one-to-one conversation with the
-		// agent: after the first @mention, follow-up replies do not need @.
+		// Continue without @ only when this message replies to a bot message in
+		// an already-bound topic. Human-to-human replies stay silent.
 		if _, isThread := chat.ThreadIDFromKey(key); !isThread {
 			return nil
 		}
 		if _, bound, err := b.store.AgentFor(ctx, key); err != nil || !bound {
+			return nil
+		}
+		if msg.ParentID == "" {
+			return nil
+		}
+		isBot, err := b.store.IsBotMessage(ctx, key, msg.ParentID)
+		if err != nil {
+			b.log.Warn("check bot message", "conversation", key, "parent_id", msg.ParentID, "error", err)
+			return nil
+		}
+		if !isBot {
 			return nil
 		}
 	}
@@ -249,9 +268,11 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 			if _, ok := chat.ThreadIDFromKey(key); ok {
 				replyTo = msg.MessageID
 			}
-			if _, err := b.sendCard(ctx, msg.ChatID, replyTo, cardJSON, "profile:"+key+":"+msg.EventID); err != nil {
+			cardMessageID, err := b.sendCard(ctx, msg.ChatID, replyTo, cardJSON, "profile:"+key+":"+msg.EventID)
+			if err != nil {
 				return fmt.Errorf("send profile card: %w", err)
 			}
+			b.recordBotMessage(ctx, key, cardMessageID)
 			b.log.Info("profile selection card sent", "conversation", key)
 			return nil
 		}

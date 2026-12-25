@@ -165,13 +165,17 @@ func TestOutboxPayloadKeepsAnchor(t *testing.T) {
 	_ = sender
 }
 
-func TestBoundThreadAcceptsUnmentionedMessage(t *testing.T) {
+func TestBoundThreadReplyToBotAccepted(t *testing.T) {
 	b, agents, _, st := newTestBridge(t)
 	key := "chat:oc-1:thread:omt-A"
 	bindThread(t, b, st, key, "agt_topic", "om-anchor")
+	if err := st.RecordBotMessage(context.Background(), key, "om-bot-question"); err != nil {
+		t.Fatalf("record bot: %v", err)
+	}
 	msg := groupMessage("evt-no-mention", "om-followup")
 	msg.ThreadID = "omt-A"
 	msg.Mentions = nil
+	msg.ParentID = "om-bot-question"
 	msg.Text = "当然还是这个主题啊"
 	if err := b.HandleMessage(context.Background(), msg); err != nil {
 		t.Fatalf("handle: %v", err)
@@ -184,15 +188,106 @@ func TestBoundThreadAcceptsUnmentionedMessage(t *testing.T) {
 	}
 }
 
+func TestBoundThreadReplyToHumanIgnored(t *testing.T) {
+	b, agents, _, st := newTestBridge(t)
+	key := "chat:oc-1:thread:omt-A"
+	bindThread(t, b, st, key, "agt_topic", "om-anchor")
+	if err := st.RecordBotMessage(context.Background(), key, "om-bot-question"); err != nil {
+		t.Fatalf("record bot: %v", err)
+	}
+	msg := groupMessage("evt-human-reply", "om-human-followup")
+	msg.ThreadID = "omt-A"
+	msg.Mentions = nil
+	msg.ParentID = "om-human-message"
+	if err := b.HandleMessage(context.Background(), msg); err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if len(agents.inputs) != 0 {
+		t.Fatalf("inputs = %#v, want none", agents.inputs)
+	}
+}
+
+func TestBoundThreadUnmentionedNonReplyIgnored(t *testing.T) {
+	b, agents, _, st := newTestBridge(t)
+	key := "chat:oc-1:thread:omt-A"
+	bindThread(t, b, st, key, "agt_topic", "om-anchor")
+	if err := st.RecordBotMessage(context.Background(), key, "om-bot-question"); err != nil {
+		t.Fatalf("record bot: %v", err)
+	}
+	msg := groupMessage("evt-discussion", "om-discussion")
+	msg.ThreadID = "omt-A"
+	msg.Mentions = nil
+	msg.ParentID = ""
+	if err := b.HandleMessage(context.Background(), msg); err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if len(agents.inputs) != 0 {
+		t.Fatalf("inputs = %#v, want none", agents.inputs)
+	}
+}
+
+func TestBotMessageScopeIsPerConversation(t *testing.T) {
+	b, agents, _, st := newTestBridge(t)
+	keyA := "chat:oc-1:thread:omt-A"
+	keyB := "chat:oc-1:thread:omt-B"
+	bindThread(t, b, st, keyA, "agt_topic", "om-anchor-a")
+	bindThread(t, b, st, keyB, "agt_topic_b", "om-anchor-b")
+	if err := st.RecordBotMessage(context.Background(), keyA, "om-bot-a"); err != nil {
+		t.Fatalf("record bot: %v", err)
+	}
+	msg := groupMessage("evt-cross-thread", "om-x")
+	msg.ThreadID = "omt-B"
+	msg.Mentions = nil
+	msg.ParentID = "om-bot-a"
+	if err := b.HandleMessage(context.Background(), msg); err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if len(agents.inputs) != 0 {
+		t.Fatalf("inputs = %#v, want none", agents.inputs)
+	}
+}
+
 func TestUnboundThreadRequiresMention(t *testing.T) {
 	b, agents, _, _ := newTestBridge(t)
 	msg := groupMessage("evt-unbound", "om-x")
 	msg.ThreadID = "omt-new"
 	msg.Mentions = nil
+	msg.ParentID = ""
 	if err := b.HandleMessage(context.Background(), msg); err != nil {
 		t.Fatalf("handle: %v", err)
 	}
 	if agents.launchCalls != 0 {
 		t.Fatalf("launch calls = %d, want 0", agents.launchCalls)
+	}
+}
+
+func TestBoundThreadMentionAcceptedWithoutParent(t *testing.T) {
+	b, agents, _, st := newTestBridge(t)
+	key := "chat:oc-1:thread:omt-A"
+	bindThread(t, b, st, key, "agt_topic", "om-anchor")
+	msg := groupMessage("evt-mention", "om-mention")
+	msg.ThreadID = "omt-A"
+	msg.ParentID = ""
+	if err := b.HandleMessage(context.Background(), msg); err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if len(agents.inputs) != 1 {
+		t.Fatalf("inputs = %#v, want one", agents.inputs)
+	}
+}
+
+func TestOutboxRecordsBotMessage(t *testing.T) {
+	b, _, _, st := newTestBridge(t)
+	key := "chat:oc-1:thread:omt-A"
+	bindThread(t, b, st, key, "agt_topic", "om-anchor")
+	if err := b.Reply(context.Background(), "agt_topic", "hello", "u1"); err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+	if _, err := b.FlushOutbox(context.Background()); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	ok, err := st.IsBotMessage(context.Background(), key, "om-thread-text")
+	if err != nil || !ok {
+		t.Fatalf("is bot message = %v, %v; want true", ok, err)
 	}
 }

@@ -78,6 +78,7 @@ func (b *Bridge) processToolCall(ctx context.Context, call upstream.ToolCall) er
 			break
 		}
 		result.Outcome = "succeeded"
+		b.recordBotForAgent(ctx, call.AgentID, messageID)
 		result.ContentBlocks = []upstream.Block{{Type: "text", Text: "sent message " + messageID}}
 	case "feishu_post_file":
 		artifactID := stringInput(call.Input, "artifact_id")
@@ -119,6 +120,7 @@ func (b *Bridge) processToolCall(ctx context.Context, call upstream.ToolCall) er
 			break
 		}
 		result.Outcome = "succeeded"
+		b.recordBotForAgent(ctx, call.AgentID, messageID)
 		result.ContentBlocks = []upstream.Block{{Type: "text", Text: "sent file " + messageID}}
 	case "feishu_fetch_file":
 		messageID := stringInput(call.Input, "message_id")
@@ -165,6 +167,14 @@ func (b *Bridge) conversationChatID(ctx context.Context, agentID string) (string
 		return "", fmt.Errorf("unparsable conversation key %q", key)
 	}
 	return chatID, nil
+}
+
+func (b *Bridge) recordBotForAgent(ctx context.Context, agentID, messageID string) {
+	key, ok, err := b.store.ConversationFor(ctx, agentID)
+	if err != nil || !ok {
+		return
+	}
+	b.recordBotMessage(ctx, key, messageID)
 }
 
 func (b *Bridge) conversationAnchor(ctx context.Context, agentID string) (string, error) {

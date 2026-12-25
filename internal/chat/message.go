@@ -13,6 +13,8 @@ type Message struct {
 	ChatType    string // p2p | group
 	MessageID   string
 	ThreadID    string // thread root: the message that started the thread
+	RootID      string // topic root / reply tree root
+	ParentID    string // message this message replied to
 	SenderID    string
 	SenderType  string // "user" or "app"
 	Text        string
@@ -192,6 +194,8 @@ func ParseMessageEvent(payload []byte) (Message, error) {
 		ChatType:    msg.ChatType,
 		MessageID:   msg.MessageID,
 		ThreadID:    thread,
+		RootID:      msg.RootID,
+		ParentID:    msg.ParentID,
 		SenderID:    raw.Event.Sender.SenderID.OpenID,
 		SenderType:  raw.Event.Sender.SenderType,
 		Text:        stripMentionKeys(text, mentions),

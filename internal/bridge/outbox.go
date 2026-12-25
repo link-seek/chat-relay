@@ -157,7 +157,7 @@ func (b *Bridge) FlushOutbox(ctx context.Context) (int, error) {
 			}
 			continue
 		}
-		err := b.deliverOutbox(ctx, message)
+		messageID, err := b.deliverOutbox(ctx, message)
 		if err != nil {
 			attempts := item.Attempts + 1
 			if attempts >= maxOutboxAttempts {
@@ -184,6 +184,7 @@ func (b *Bridge) FlushOutbox(ctx context.Context) (int, error) {
 			}
 			continue
 		}
+		b.recordBotMessage(ctx, item.Conversation, messageID)
 		if err := b.store.MarkSent(ctx, item.ID); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -193,23 +194,21 @@ func (b *Bridge) FlushOutbox(ctx context.Context) (int, error) {
 }
 
 // deliverOutbox performs one pending send, fetching artifact bytes for file messages.
-func (b *Bridge) deliverOutbox(ctx context.Context, message outboxMessage) error {
+func (b *Bridge) deliverOutbox(ctx context.Context, message outboxMessage) (string, error) {
 	if message.Kind == "file" {
 		if message.AgentID == "" || message.ArtifactID == "" {
-			return errors.New("file outbox message missing agent or artifact id")
+			return "", errors.New("file outbox message missing agent or artifact id")
 		}
 		artifact, err := b.agents.DownloadArtifact(ctx, message.AgentID, message.ArtifactID)
 		if err != nil {
-			return fmt.Errorf("download artifact %s: %w", message.ArtifactID, err)
+			return "", fmt.Errorf("download artifact %s: %w", message.ArtifactID, err)
 		}
 		if len(artifact.Data) == 0 {
-			return fmt.Errorf("artifact %s has no content", message.ArtifactID)
+			return "", fmt.Errorf("artifact %s has no content", message.ArtifactID)
 		}
-		_, err = b.sendFile(ctx, message.ChatID, message.ReplyTo, artifact.Filename, artifact.ContentType, artifact.Data, message.UUID)
-		return err
+		return b.sendFile(ctx, message.ChatID, message.ReplyTo, artifact.Filename, artifact.ContentType, artifact.Data, message.UUID)
 	}
-	_, err := b.sendText(ctx, message.ChatID, message.ReplyTo, message.Text, message.UUID)
-	return err
+	return b.sendText(ctx, message.ChatID, message.ReplyTo, message.Text, message.UUID)
 }
 
 // outboxBackoff grows exponentially and caps, so a platform outage does not turn into

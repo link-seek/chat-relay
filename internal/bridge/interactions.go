@@ -56,6 +56,7 @@ func (b *Bridge) ReconcileInteractions(ctx context.Context, agentID string) erro
 		if err != nil {
 			return fmt.Errorf("send card: %w", err)
 		}
+		b.recordBotMessage(ctx, conversation, messageID)
 		if err := b.store.UpsertInteraction(ctx, storeInteraction(item, agentID, conversation, messageID)); err != nil {
 			return err
 		}
