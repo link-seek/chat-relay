@@ -154,6 +154,31 @@ func (a *API) SendFile(ctx context.Context, chatID, filename, contentType string
 	return a.sendMessage(ctx, chatID, "file", string(content), uuid)
 }
 
+// SendFileThread uploads bytes and replies with the file inside the thread of replyTo.
+func (a *API) SendFileThread(ctx context.Context, chatID, replyTo, filename, contentType string, data []byte, uuid string) (string, error) {
+	if replyTo == "" {
+		return a.SendFile(ctx, chatID, filename, contentType, data, uuid)
+	}
+	if len(data) == 0 {
+		return "", fmt.Errorf("chat api: file data is required")
+	}
+	if len(data) > maxOutboundFileBytes {
+		return "", fmt.Errorf("chat api: file exceeds %d bytes", maxOutboundFileBytes)
+	}
+	if filename == "" {
+		filename = fallbackFilename("artifact", contentType, "file")
+	}
+	fileKey, err := a.UploadFile(ctx, filename, data)
+	if err != nil {
+		return "", err
+	}
+	content, err := json.Marshal(map[string]string{"file_key": fileKey})
+	if err != nil {
+		return "", fmt.Errorf("chat api: encode file content: %w", err)
+	}
+	return a.replyMessage(ctx, replyTo, "file", string(content), uuid)
+}
+
 // UploadFile posts one file to the platform's resource endpoint and returns its key.
 func (a *API) UploadFile(ctx context.Context, filename string, data []byte) (string, error) {
 	token, err := a.TenantToken(ctx)

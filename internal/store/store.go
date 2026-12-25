@@ -67,10 +67,11 @@ func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
 const schema = `
 CREATE TABLE IF NOT EXISTS conversations (
-  key         TEXT PRIMARY KEY,
-  agent_id    TEXT NOT NULL,
-  profile_id  TEXT NOT NULL,
-  created_at  INTEGER NOT NULL
+  key               TEXT PRIMARY KEY,
+  agent_id          TEXT NOT NULL,
+  profile_id        TEXT NOT NULL,
+  anchor_message_id TEXT NOT NULL DEFAULT '',
+  created_at        INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS processed_events (
@@ -137,13 +138,15 @@ func (s *Store) migrate(ctx context.Context) error {
 	}
 	// Databases created before attachment-pending launches lack these columns.
 	for _, column := range []struct {
-		name string
-		ddl  string
+		table string
+		name  string
+		ddl   string
 	}{
-		{"message_id", "TEXT NOT NULL DEFAULT ''"},
-		{"attachments", "TEXT NOT NULL DEFAULT '[]'"},
+		{"pending_launches", "message_id", "TEXT NOT NULL DEFAULT ''"},
+		{"pending_launches", "attachments", "TEXT NOT NULL DEFAULT '[]'"},
+		{"conversations", "anchor_message_id", "TEXT NOT NULL DEFAULT ''"},
 	} {
-		if err := s.ensureColumn(ctx, "pending_launches", column.name, column.ddl); err != nil {
+		if err := s.ensureColumn(ctx, column.table, column.name, column.ddl); err != nil {
 			return err
 		}
 	}
@@ -195,6 +198,31 @@ func (s *Store) Bind(ctx context.Context, key, agentID, profileID string) error 
 		return fmt.Errorf("bind conversation: %w", err)
 	}
 	return nil
+}
+
+// SetAnchor stores the message id that bot output should reply to in a thread.
+// It is a no-op when the conversation does not exist yet.
+func (s *Store) SetAnchor(ctx context.Context, key, messageID string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE conversations SET anchor_message_id = ? WHERE key = ?`, messageID, key)
+	if err != nil {
+		return fmt.Errorf("set conversation anchor: %w", err)
+	}
+	return nil
+}
+
+// Anchor returns the stored thread anchor message id, or "" when absent.
+func (s *Store) Anchor(ctx context.Context, key string) (string, error) {
+	var messageID string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT anchor_message_id FROM conversations WHERE key = ?`, key).Scan(&messageID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read conversation anchor: %w", err)
+	}
+	return messageID, nil
 }
 
 // AgentFor returns the agent bound to a conversation key.

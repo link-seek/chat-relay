@@ -67,7 +67,12 @@ func (b *Bridge) processToolCall(ctx context.Context, call upstream.ToolCall) er
 			result.ContentBlocks = []upstream.Block{{Type: "text", Text: err.Error()}}
 			break
 		}
-		messageID, err := b.sender.SendText(ctx, chatID, text, "tool:"+call.ID)
+		replyTo, err := b.conversationAnchor(ctx, call.AgentID)
+		if err != nil {
+			result.ContentBlocks = []upstream.Block{{Type: "text", Text: err.Error()}}
+			break
+		}
+		messageID, err := b.sendText(ctx, chatID, replyTo, text, "tool:"+call.ID)
 		if err != nil {
 			result.ContentBlocks = []upstream.Block{{Type: "text", Text: err.Error()}}
 			break
@@ -101,7 +106,13 @@ func (b *Bridge) processToolCall(ctx context.Context, call upstream.ToolCall) er
 			result.ContentBlocks = []upstream.Block{{Type: "text", Text: err.Error()}}
 			break
 		}
-		messageID, err := b.sender.SendFile(ctx, chatID, artifact.Filename, artifact.ContentType, artifact.Data, "tool:"+call.ID)
+		replyTo, err := b.conversationAnchor(ctx, call.AgentID)
+		if err != nil {
+			_ = b.store.ReleaseArtifact(ctx, chatID, artifactID)
+			result.ContentBlocks = []upstream.Block{{Type: "text", Text: err.Error()}}
+			break
+		}
+		messageID, err := b.sendFile(ctx, chatID, replyTo, artifact.Filename, artifact.ContentType, artifact.Data, "tool:"+call.ID)
 		if err != nil {
 			_ = b.store.ReleaseArtifact(ctx, chatID, artifactID)
 			result.ContentBlocks = []upstream.Block{{Type: "text", Text: err.Error()}}
@@ -154,6 +165,17 @@ func (b *Bridge) conversationChatID(ctx context.Context, agentID string) (string
 		return "", fmt.Errorf("unparsable conversation key %q", key)
 	}
 	return chatID, nil
+}
+
+func (b *Bridge) conversationAnchor(ctx context.Context, agentID string) (string, error) {
+	key, ok, err := b.store.ConversationFor(ctx, agentID)
+	if err != nil {
+		return "", fmt.Errorf("lookup conversation: %w", err)
+	}
+	if !ok {
+		return "", errors.New("no conversation bound to agent " + agentID)
+	}
+	return b.threadReply(ctx, key), nil
 }
 
 func stringInput(input map[string]any, key string) string {

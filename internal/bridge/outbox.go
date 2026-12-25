@@ -22,6 +22,7 @@ const (
 // upstream artifact to download and post as a file message; empty means text.
 type outboxMessage struct {
 	ChatID     string `json:"chat_id"`
+	ReplyTo    string `json:"reply_to,omitempty"`
 	Kind       string `json:"kind,omitempty"`
 	Text       string `json:"text,omitempty"`
 	AgentID    string `json:"agent_id,omitempty"`
@@ -46,12 +47,13 @@ func (b *Bridge) Reply(ctx context.Context, agentID, text, uuid string) error {
 	if !ok {
 		return fmt.Errorf("unparsable conversation key %q", key)
 	}
+	replyTo := b.threadReply(ctx, key)
 	chunks := chat.SplitText(text, chat.MaxTextBytes)
 	if len(chunks) == 0 {
 		return nil
 	}
 	for i, chunk := range chunks {
-		payload, err := json.Marshal(outboxMessage{ChatID: chatID, Text: chunk, UUID: textChunkUUID(uuid, i)})
+		payload, err := json.Marshal(outboxMessage{ChatID: chatID, ReplyTo: replyTo, Text: chunk, UUID: textChunkUUID(uuid, i)})
 		if err != nil {
 			return fmt.Errorf("encode outbox payload: %w", err)
 		}
@@ -102,6 +104,7 @@ func (b *Bridge) ReplyArtifact(ctx context.Context, agentID, artifactID, uuid st
 	}
 	payload, err := json.Marshal(outboxMessage{
 		ChatID:     chatID,
+		ReplyTo:    b.threadReply(ctx, key),
 		Kind:       "file",
 		AgentID:    agentID,
 		ArtifactID: artifactID,
@@ -202,10 +205,10 @@ func (b *Bridge) deliverOutbox(ctx context.Context, message outboxMessage) error
 		if len(artifact.Data) == 0 {
 			return fmt.Errorf("artifact %s has no content", message.ArtifactID)
 		}
-		_, err = b.sender.SendFile(ctx, message.ChatID, artifact.Filename, artifact.ContentType, artifact.Data, message.UUID)
+		_, err = b.sendFile(ctx, message.ChatID, message.ReplyTo, artifact.Filename, artifact.ContentType, artifact.Data, message.UUID)
 		return err
 	}
-	_, err := b.sender.SendText(ctx, message.ChatID, message.Text, message.UUID)
+	_, err := b.sendText(ctx, message.ChatID, message.ReplyTo, message.Text, message.UUID)
 	return err
 }
 

@@ -121,6 +121,9 @@ func (b *Bridge) RunScheduleOnce(ctx context.Context, schedule Schedule) error {
 	if err := b.store.Bind(ctx, key, agent.ID, schedule.ProfileID); err != nil {
 		return fmt.Errorf("bind scheduled conversation: %w", err)
 	}
+	if err := b.store.SetAnchor(ctx, key, messageID); err != nil {
+		return fmt.Errorf("set scheduled thread anchor: %w", err)
+	}
 	if b.onAgent != nil {
 		b.onAgent(agent.ID)
 	}
