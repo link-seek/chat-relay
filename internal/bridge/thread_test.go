@@ -164,3 +164,35 @@ func TestOutboxPayloadKeepsAnchor(t *testing.T) {
 	}
 	_ = sender
 }
+
+func TestBoundThreadAcceptsUnmentionedMessage(t *testing.T) {
+	b, agents, _, st := newTestBridge(t)
+	key := "chat:oc-1:thread:omt-A"
+	bindThread(t, b, st, key, "agt_topic", "om-anchor")
+	msg := groupMessage("evt-no-mention", "om-followup")
+	msg.ThreadID = "omt-A"
+	msg.Mentions = nil
+	msg.Text = "当然还是这个主题啊"
+	if err := b.HandleMessage(context.Background(), msg); err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if got := len(agents.inputs); got != 1 {
+		t.Fatalf("inputs = %d, want 1", got)
+	}
+	if _, err := st.Anchor(context.Background(), key); err != nil {
+		t.Fatalf("anchor: %v", err)
+	}
+}
+
+func TestUnboundThreadRequiresMention(t *testing.T) {
+	b, agents, _, _ := newTestBridge(t)
+	msg := groupMessage("evt-unbound", "om-x")
+	msg.ThreadID = "omt-new"
+	msg.Mentions = nil
+	if err := b.HandleMessage(context.Background(), msg); err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if agents.launchCalls != 0 {
+		t.Fatalf("launch calls = %d, want 0", agents.launchCalls)
+	}
+}
