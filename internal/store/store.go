@@ -116,6 +116,13 @@ CREATE TABLE IF NOT EXISTS schedule_state (
   last_run    INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS bot_messages (
+  conversation TEXT NOT NULL,
+  message_id   TEXT NOT NULL,
+  created_at   INTEGER NOT NULL,
+  PRIMARY KEY (conversation, message_id)
+);
+
 CREATE TABLE IF NOT EXISTS pending_launches (
   conversation TEXT PRIMARY KEY,
   chat_id      TEXT NOT NULL,
@@ -198,6 +205,39 @@ func (s *Store) Bind(ctx context.Context, key, agentID, profileID string) error 
 		return fmt.Errorf("bind conversation: %w", err)
 	}
 	return nil
+}
+
+// RecordBotMessage remembers a message id sent by the relay in a conversation.
+func (s *Store) RecordBotMessage(ctx context.Context, conversation, messageID string) error {
+	if conversation == "" || messageID == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO bot_messages (conversation, message_id, created_at) VALUES (?, ?, ?)
+		 ON CONFLICT(conversation, message_id) DO NOTHING`,
+		conversation, messageID, time.Now().Unix())
+	if err != nil {
+		return fmt.Errorf("record bot message: %w", err)
+	}
+	return nil
+}
+
+// IsBotMessage reports whether messageID was sent by the relay in this conversation.
+func (s *Store) IsBotMessage(ctx context.Context, conversation, messageID string) (bool, error) {
+	if conversation == "" || messageID == "" {
+		return false, nil
+	}
+	var exists int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT 1 FROM bot_messages WHERE conversation = ? AND message_id = ?`,
+		conversation, messageID).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read bot message: %w", err)
+	}
+	return true, nil
 }
 
 // SetAnchor stores the message id that bot output should reply to in a thread.

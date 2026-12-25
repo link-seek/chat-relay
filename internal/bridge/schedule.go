@@ -124,6 +124,7 @@ func (b *Bridge) RunScheduleOnce(ctx context.Context, schedule Schedule) error {
 	if err := b.store.SetAnchor(ctx, key, messageID); err != nil {
 		return fmt.Errorf("set scheduled thread anchor: %w", err)
 	}
+	b.recordBotMessage(ctx, key, messageID)
 	if b.onAgent != nil {
 		b.onAgent(agent.ID)
 	}
