@@ -124,6 +124,67 @@ func (a *API) SendText(ctx context.Context, chatID, text, uuid string) (string, 
 	return a.sendMessage(ctx, chatID, "text", string(content), uuid)
 }
 
+// SendTextThread replies to an existing topic message and keeps the reply in that
+// thread. An empty replyTo falls back to a normal chat send.
+func (a *API) SendTextThread(ctx context.Context, chatID, replyTo, text, uuid string) (string, error) {
+	content, err := json.Marshal(map[string]string{"text": text})
+	if err != nil {
+		return "", fmt.Errorf("chat api: encode content: %w", err)
+	}
+	if replyTo == "" {
+		return a.SendText(ctx, chatID, text, uuid)
+	}
+	return a.replyMessage(ctx, replyTo, "text", string(content), uuid)
+}
+
+// replyMessage posts a reply in the thread of replyTo and returns its message id.
+func (a *API) replyMessage(ctx context.Context, replyTo, msgType, content, uuid string) (string, error) {
+	token, err := a.TenantToken(ctx)
+	if err != nil {
+		return "", err
+	}
+	body := map[string]any{
+		"reply_in_thread": true,
+		"msg_type":        msgType,
+		"content":         content,
+	}
+	if uuid != "" {
+		body["uuid"] = normalizeUUID(uuid)
+	}
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return "", fmt.Errorf("chat api: encode reply: %w", err)
+	}
+	path := a.domain + "/open-apis/im/v1/messages/" + url.PathEscape(replyTo) + "/reply"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(encoded))
+	if err != nil {
+		return "", fmt.Errorf("chat api: build reply request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("chat api: reply message: %w", err)
+	}
+	defer resp.Body.Close()
+
+	var payload struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+		Data struct {
+			MessageID string `json:"message_id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
+		return "", fmt.Errorf("chat api: decode reply: %w", err)
+	}
+	if payload.Code != 0 {
+		return "", &Error{Status: resp.StatusCode, Code: payload.Code, Msg: payload.Msg, RetryAfter: retryAfter(resp)}
+	}
+	return payload.Data.MessageID, nil
+}
+
 // sendMessage posts one message of any type and returns its message id.
 func (a *API) sendMessage(ctx context.Context, chatID, msgType, content, uuid string) (string, error) {
 	token, err := a.TenantToken(ctx)

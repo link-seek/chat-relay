@@ -57,6 +57,20 @@ func (m Message) ConversationKey() string {
 	return "chat:" + m.ChatID
 }
 
+// ThreadIDFromKey returns the thread id when the key is a topic conversation.
+func ThreadIDFromKey(key string) (string, bool) {
+	const marker = ":thread:"
+	idx := strings.Index(key, marker)
+	if idx <= 0 {
+		return "", false
+	}
+	thread := key[idx+len(marker):]
+	if thread == "" {
+		return "", false
+	}
+	return thread, true
+}
+
 // ChatIDFromKey recovers the chat id from a conversation key.
 func ChatIDFromKey(key string) (string, bool) {
 	if strings.HasPrefix(key, "dm:") {

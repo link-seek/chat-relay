@@ -36,6 +36,7 @@ func (b *Bridge) ReconcileInteractions(ctx context.Context, agentID string) erro
 		return fmt.Errorf("unparsable conversation key %q", conversation)
 	}
 
+	replyTo := b.threadReply(ctx, conversation)
 	for _, item := range items {
 		if _, known, err := b.store.Interaction(ctx, item.ID); err != nil {
 			return err
@@ -51,7 +52,7 @@ func (b *Bridge) ReconcileInteractions(ctx context.Context, agentID string) erro
 		if err != nil {
 			return fmt.Errorf("build card: %w", err)
 		}
-		messageID, err := b.sender.SendCard(ctx, chatID, cardJSON, "card:"+item.ID)
+		messageID, err := b.sendCard(ctx, chatID, replyTo, cardJSON, "card:"+item.ID)
 		if err != nil {
 			return fmt.Errorf("send card: %w", err)
 		}

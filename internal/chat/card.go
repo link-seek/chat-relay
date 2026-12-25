@@ -230,6 +230,14 @@ func (a *API) SendCard(ctx context.Context, chatID, cardJSON, uuid string) (stri
 	return a.sendMessage(ctx, chatID, "interactive", cardJSON, uuid)
 }
 
+// SendCardThread replies with a card in the thread of replyTo.
+func (a *API) SendCardThread(ctx context.Context, chatID, replyTo, cardJSON, uuid string) (string, error) {
+	if replyTo == "" {
+		return a.SendCard(ctx, chatID, cardJSON, uuid)
+	}
+	return a.replyMessage(ctx, replyTo, "interactive", cardJSON, uuid)
+}
+
 // ProfileChoice is one selectable launch profile shown on the selection card.
 type ProfileChoice struct {
 	Name string

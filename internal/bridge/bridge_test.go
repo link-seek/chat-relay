@@ -122,13 +122,34 @@ func (f *fakeAgents) DownloadArtifact(_ context.Context, _, artifactID string) (
 }
 
 type fakeSender struct {
-	mu        sync.Mutex
-	sent      []string
-	chats     []string
-	cards     []string
-	cardChats []string
-	files     []sentFile
-	updates   []cardUpdate
+	mu          sync.Mutex
+	sent        []string
+	chats       []string
+	cards       []string
+	cardChats   []string
+	files       []sentFile
+	updates     []cardUpdate
+	threadTexts []sentThread
+	threadFiles []sentThreadFile
+	threadCards []sentThreadCard
+}
+
+type sentThread struct {
+	ChatID  string
+	ReplyTo string
+	Text    string
+	UUID    string
+}
+
+type sentThreadFile struct {
+	ChatID   string
+	ReplyTo  string
+	Filename string
+}
+
+type sentThreadCard struct {
+	ChatID  string
+	ReplyTo string
 }
 
 type cardUpdate struct {
@@ -183,6 +204,27 @@ func (f *fakeSender) SendText(_ context.Context, chatID, text, _ string) (string
 	f.sent = append(f.sent, text)
 	f.chats = append(f.chats, chatID)
 	return "om-out", nil
+}
+
+func (f *fakeSender) SendTextThread(_ context.Context, chatID, replyTo, text, uuid string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.threadTexts = append(f.threadTexts, sentThread{ChatID: chatID, ReplyTo: replyTo, Text: text, UUID: uuid})
+	return "om-thread-text", nil
+}
+
+func (f *fakeSender) SendCardThread(_ context.Context, chatID, replyTo, _ string, _ string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.threadCards = append(f.threadCards, sentThreadCard{ChatID: chatID, ReplyTo: replyTo})
+	return "om-thread-card", nil
+}
+
+func (f *fakeSender) SendFileThread(_ context.Context, chatID, replyTo, filename, _ string, _ []byte, _ string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.threadFiles = append(f.threadFiles, sentThreadFile{ChatID: chatID, ReplyTo: replyTo, Filename: filename})
+	return "om-thread-file", nil
 }
 
 func (f *fakeSender) SendFile(_ context.Context, chatID, filename, contentType string, data []byte, uuid string) (string, error) {

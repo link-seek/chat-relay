@@ -35,6 +35,57 @@ type Sender interface {
 	UpdateCard(ctx context.Context, messageID, cardJSON string) error
 }
 
+// ThreadSender is implemented by chat clients that can reply inside an existing
+// thread. The bridge falls back to plain sends when it is absent.
+type ThreadSender interface {
+	SendTextThread(ctx context.Context, chatID, replyTo, text, uuid string) (string, error)
+	SendCardThread(ctx context.Context, chatID, replyTo, cardJSON, uuid string) (string, error)
+	SendFileThread(ctx context.Context, chatID, replyTo, filename, contentType string, data []byte, uuid string) (string, error)
+}
+
+// sendText posts text, replying in the thread when replyTo is non-empty.
+func (b *Bridge) sendText(ctx context.Context, chatID, replyTo, text, uuid string) (string, error) {
+	if replyTo != "" {
+		if ts, ok := b.sender.(ThreadSender); ok {
+			return ts.SendTextThread(ctx, chatID, replyTo, text, uuid)
+		}
+	}
+	return b.sender.SendText(ctx, chatID, text, uuid)
+}
+
+// sendCard posts a card, replying in the thread when replyTo is non-empty.
+func (b *Bridge) sendCard(ctx context.Context, chatID, replyTo, cardJSON, uuid string) (string, error) {
+	if replyTo != "" {
+		if ts, ok := b.sender.(ThreadSender); ok {
+			return ts.SendCardThread(ctx, chatID, replyTo, cardJSON, uuid)
+		}
+	}
+	return b.sender.SendCard(ctx, chatID, cardJSON, uuid)
+}
+
+// sendFile posts a file, replying in the thread when replyTo is non-empty.
+func (b *Bridge) sendFile(ctx context.Context, chatID, replyTo, filename, contentType string, data []byte, uuid string) (string, error) {
+	if replyTo != "" {
+		if ts, ok := b.sender.(ThreadSender); ok {
+			return ts.SendFileThread(ctx, chatID, replyTo, filename, contentType, data, uuid)
+		}
+	}
+	return b.sender.SendFile(ctx, chatID, filename, contentType, data, uuid)
+}
+
+// threadReply returns the anchor message id only for topic conversations.
+func (b *Bridge) threadReply(ctx context.Context, key string) string {
+	if _, ok := chat.ThreadIDFromKey(key); !ok {
+		return ""
+	}
+	anchor, err := b.store.Anchor(ctx, key)
+	if err != nil {
+		b.log.Warn("read thread anchor", "conversation", key, "error", err)
+		return ""
+	}
+	return anchor
+}
+
 // ThreadReader resolves the thread id of a message used for scheduled threads.
 type ThreadReader interface {
 	MessageThread(ctx context.Context, messageID string) (string, error)
@@ -187,7 +238,11 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 			if err != nil {
 				return fmt.Errorf("build profile card: %w", err)
 			}
-			if _, err := b.sender.SendCard(ctx, msg.ChatID, cardJSON, "profile:"+key+":"+msg.EventID); err != nil {
+			replyTo := ""
+			if _, ok := chat.ThreadIDFromKey(key); ok {
+				replyTo = msg.MessageID
+			}
+			if _, err := b.sendCard(ctx, msg.ChatID, replyTo, cardJSON, "profile:"+key+":"+msg.EventID); err != nil {
 				return fmt.Errorf("send profile card: %w", err)
 			}
 			b.log.Info("profile selection card sent", "conversation", key)
@@ -211,6 +266,11 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 		if err := b.store.Bind(ctx, key, agent.ID, b.profileID); err != nil {
 			return fmt.Errorf("bind conversation: %w", err)
 		}
+		if _, isThread := chat.ThreadIDFromKey(key); isThread && msg.MessageID != "" {
+			if err := b.store.SetAnchor(ctx, key, msg.MessageID); err != nil {
+				return fmt.Errorf("set thread anchor: %w", err)
+			}
+		}
 		b.log.Info("agent launched", "conversation", key, "agent_id", agent.ID)
 		if b.onAgent != nil {
 			b.onAgent(agent.ID)
@@ -218,6 +278,11 @@ func (b *Bridge) HandleMessage(ctx context.Context, msg chat.Message) error {
 		return nil
 	}
 
+	if _, isThread := chat.ThreadIDFromKey(key); isThread && msg.MessageID != "" {
+		if err := b.store.SetAnchor(ctx, key, msg.MessageID); err != nil {
+			return fmt.Errorf("set thread anchor: %w", err)
+		}
+	}
 	files, err := b.loadAttachments(ctx, msg.MessageID, msg.Attachments)
 	if err != nil {
 		return err
