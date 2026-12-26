@@ -82,7 +82,7 @@ Legend: **T** = covered by an automated test, **E** = end-to-end check in a real
 | L6.1 | CI builds a static binary (`CGO_ENABLED=0`) | CI job `test` | `static binary confirmed` | **done** |
 | L6.1b | Shipped image is distroless, shell-less and non-root, and its binary fails closed on missing configuration | CI job `image` | `no shell in image`, `image user: nonroot:nonroot`, expected config error | **done** |
 | L6.2 | Image and manifest are shipped in one commit, digest pinned | image digest `sha256:83e06216…` pinned in `deploy/kustomization.yaml`; manifests published as an Flux OCI artifact `sha256:3061f94d…` | digest + artifact digest | **done** |
-| L6.3 | Deployment reaches Ready and stays up 24h without intervention | M | **done**: Pod `chat-relay-54c68d5c98-9jh5z` created 2026-12-17T16:36:32Z, `Ready=True` since 16:36:44Z, container `startedAt=16:36:33Z`, `restarts=0` through 2026-12-18T17:00Z (>24h); Deployment `availableReplicas=1` since 16:36:44Z; 42 patrol samples from 20:29Z–16:59Z all `Running restarts=0` + `flux:True ReconciliationSucceeded` (earlier patrol lines were lost to workspace cleanup; no revision/image change occurred). Repeat on image `d00c8f46`: pod `startTime=2026-12-22T08:11:18Z`, `restarts=0` at `2026-12-23T08:30Z` (24h19m), 49/49 patrol samples `restarts=0` + `flux:True ReconciliationSucceeded`. `b002e938` was superseded by `d2d84c27` after ~19h20m, so no 24h result for it | **done** |
+| L6.3 | Deployment reaches Ready and stays up 24h without intervention | M | **done**: Pod `chat-relay-54c68d5c98-9jh5z` created 2026-12-17T16:36:32Z, `Ready=True` since 16:36:44Z, container `startedAt=16:36:33Z`, `restarts=0` through 2026-12-18T17:00Z (>24h); Deployment `availableReplicas=1` since 16:36:44Z; 42 patrol samples from 20:29Z–16:59Z all `Running restarts=0` + `flux:True ReconciliationSucceeded` (earlier patrol lines were lost to workspace cleanup; no revision/image change occurred). Repeat on image `d00c8f46`: pod `startTime=2026-12-22T08:11:18Z`, `restarts=0` at `2026-12-23T08:30Z` (24h19m), 49/49 patrol samples `restarts=0` + `flux:True ReconciliationSucceeded`. `b002e938` was superseded by `d2d84c27` after ~19h20m, so no 24h result for it; `6abd3580` was superseded by `47b4bcde` after ~14h22m | **done** |
 | L6.4 | Rollback by digest succeeds and the probe turns green | Drill succeeded: pinned sha-tagged artifact `05cb6ae1` (image `e4637f6f`) -> Flux `ReconciliationSucceeded`, pod running the old image `e4637f6f`; restored to `d8b982ac` (image `777ad0c0`) afterwards | digest swap + probe | **done** |
 
 ## Real-tenant acceptance (human)
@@ -310,6 +310,12 @@ Image `d00c8f46…` (single default profile `relay-tools`) started `2026-12-22T0
 Patrol source: `/root/chat-relay-patrol-d00c8f46.log` (49 × 3-line blocks). Pod `startTime` plus `restartCount=0` cover the 5-minute gap before the first sample and the 14-minute gap after the last.
 
 Conclusion: **L6.3 satisfied for `d00c8f46`** — Ready and continuous for >24h with zero restarts and no Flux fluctuation. `13c530ed` removed the duplicate artifact producer; `d00c8f46` removed the test-profile selection card from new conversations. No investigation needed.
+
+## Superseded image 6abd3580 (no 24h result)
+
+`6abd3580` started `2026-12-25T09:28:07Z`; it was replaced by `47b4bcde` at `2026-12-25T23:50:32Z` (~14h22m uptime). `/root/chat-relay-patrol-6abd3580.log` starts at `2026-12-25T14:32:54Z` and contains only 5 `6abd3580` samples before the image switches to `d6a4edbb`, so it cannot certify 24h. All 38 surviving samples show `restarts=0` and `flux:True ReconciliationSucceeded`, but they span three images.
+
+**L6.3 is not satisfied for `6abd3580`.** Current image is `47b4bcde` (started `2026-12-25T23:50:32Z`); its 24h patrol is scheduled for `2026-12-27T00:00Z`.
 
 ## Superseded image b002e938 (no 24h result)
 
