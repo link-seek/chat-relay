@@ -43,7 +43,7 @@ func TestCanonicalKeyRoundTrip(t *testing.T) {
 }
 
 func TestMessageConversationKeyUsesProvider(t *testing.T) {
-	msg := Message{Provider: "wecom", ChatID: "chat-1", ThreadID: "ignored"}
+	msg := Message{Provider: "wecom", ChatID: "chat-1"}
 	if got := msg.ConversationKey(); got != "wecom:chat:chat-1" {
 		t.Fatalf("key = %q", got)
 	}
