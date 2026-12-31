@@ -28,8 +28,8 @@ type Mention struct {
 
 // Attachment is a file or image reference on an inbound message.
 type Attachment struct {
-	Kind string // file | image
-	Key  string
+	Kind     string // file | image
+	Key      string
 	FileName string
 }
 
